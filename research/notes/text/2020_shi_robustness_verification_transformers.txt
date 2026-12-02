@@ -1,0 +1,2272 @@
+Published as a conference paper at ICLR 2020
+ROBUSTNESS VERIFICATION FOR TRANSFORMERS
+Zhouxing Shi1, Huan Zhang2, Kai-Wei Chang2, Minlie Huang1, Cho-Jui Hsieh2
+1Dept. of Computer Science & Technology, Tsinghua University, Beijing 10084, China
+2Dept. of Computer Science, University of California, Los Angeles, CA 90095, USA
+zhouxingshichn@gmail.com, huan@huan-zhang.com
+kw@kwchang.net, aihuang@tsinghua.edu.cn, chohsieh@cs.ucla.edu
+ABSTRACT
+Robustness veriﬁcation that aims to formally certify the prediction behavior of
+neural networks has become an important tool for understanding model behav-
+ior and obtaining safety guarantees. However, previous methods can usually only
+handle neural networks with relatively simple architectures. In this paper, we
+consider the robustness veriﬁcation problem for Transformers. Transformers have
+complex self-attention layers that pose many challenges for veriﬁcation, including
+cross-nonlinearity and cross-position dependency, which have not been discussed
+in previous works. We resolve these challenges and develop the ﬁrst robustness
+veriﬁcation algorithm for Transformers. The certiﬁed robustness bounds com-
+puted by our method are signiﬁcantly tighter than those by naive Interval Bound
+Propagation. These bounds also shed light on interpreting Transformers as they
+consistently reﬂect the importance of different words in sentiment analysis.
+1
+INTRODUCTION
+Deep neural networks have been successfully applied to many domains. However, these black-
+box models are generally difﬁcult to analyze and their behavior is not guaranteed. Moreover, it
+has been shown that the predictions of deep networks become unreliable and unstable when tested
+in unseen situations, e.g., in the presence of small adversarial perturbations to the input (Szegedy
+et al., 2013; Goodfellow et al., 2014; Lin et al., 2019). Therefore, neural network veriﬁcation has
+become an important tool for analyzing and understanding the behavior of neural networks, with
+applications in safety-critical applications (Katz et al., 2017; Julian et al., 2019; Lin et al., 2019),
+model explanation (Shih et al., 2018) and robustness analysis (Tjeng et al., 2019; Wang et al., 2018c;
+Gehr et al., 2018; Wong & Kolter, 2018; Singh et al., 2018; Weng et al., 2018; Zhang et al., 2018).
+Formally, a neural network veriﬁcation algorithm aims to provably characterize the prediction of a
+network within some input space. For example, given a K-way classiﬁcation model f : Rd →RK,
+where fi(x) stands for the predicted score of class i, we can verify some linear speciﬁcation (deﬁned
+by a vector c) as below:
+min
+x
+X
+i
+cifi(x)
+s.t. x ∈S,
+(1)
+where S is a predeﬁned input space. In the robustness veriﬁcation problem, S = {x | ∥x−x0∥p ≤
+ϵ} is deﬁned as some small ℓp-ball around the original example x0, and setting up c = 1y0 −1y
+enables us to verify whether the logit output of class y0 is always greater than another class y for
+any input within S. This is a nonconvex optimization problem which makes computing the exact
+solution challenging, and thus several algorithms are recently proposed to ﬁnd the lower bounds of
+Eq. (1) in order to efﬁciently obtain a safety guarantee (Gehr et al., 2018; Weng et al., 2018; Zhang
+et al., 2018; Singh et al., 2019). Moreover, extensions of these algorithms can be used for verifying
+properties beyond robustness, such as rotation or shift invariant (Singh et al., 2019), conservation of
+energy (Qin et al., 2019) and model correctness (Yang & Rinard, 2019).
+However, most of existing veriﬁcation methods focus on relatively simple neural network architec-
+tures, such as feed-forward and recurrent neural networks, while they cannot handle complex struc-
+tures. In this paper, we develop the ﬁrst robustness veriﬁcation algorithm for Transformers (Vaswani
+et al., 2017) with self-attention layers. Transformers have been widely used in natural language pro-
+cessing (Devlin et al., 2019; Yang et al., 2019; Liu et al., 2019) and many other domains (Parmar
+1
+arXiv:2002.06622v2  [cs.LG]  23 Dec 2020
+
+Published as a conference paper at ICLR 2020
+et al., 2018; Kang & McAuley, 2018; Li et al., 2019b; Su et al., 2019; Li et al., 2019a). For frames
+under perturbation in the input sequence, we aim to compute a lower bound ϵ such that when these
+frames are perturbed within ℓp-balls centered at the original frames respectively and with a radius of
+ϵ, the model prediction is certiﬁed to be unchanged. To compute such bounds efﬁciently, we adopt
+the linear-relaxation framework (Weng et al., 2018; Zhang et al., 2018) – we recursively propagate
+and compute linear lower and upper bounds for each neuron w.r.t the input within the perturbation
+space S.
+We resolve several particular challenges in verifying Transformers. First, Transformers with self-
+attention layers have a complicated architecture. Unlike simpler networks, they cannot be written
+as multiple layers of afﬁne transformations or element-wise activation functions. Therefore, we
+need to propagate linear bounds differently for self-attention layers. Second, dot products, softmax,
+and weighted summation in self-attention layers involve multiplication or division of two variables
+both under perturbation, namely cross-nonlinearity, which is not present in feed-forward networks.
+Ko et al. (2019) proposed a gradient descent based approach to ﬁnd linear bounds, however it is
+inefﬁcient and poses a computational challenge for Transformer veriﬁcation since self-attention is
+the core of Transformers. In contrast, we derive closed-form linear bounds that can be computed
+in O(1) complexity. Third, in the computation of self-attention, output neurons in each position
+depend on all input neurons from different positions (namely cross-position dependency), unlike
+the case in recurrent neural networks where outputs depend on only the hidden features from the
+previous position and the current input. Previous works (Zhang et al., 2018; Weng et al., 2018; Ko
+et al., 2019) have to track all such dependency and thus is costly in time and memory. To tackle this,
+we introduce an efﬁcient bound propagating process in a forward manner specially for self-attention
+layers, enabling the tighter backward bounding process for other layers to utilize bounds computed
+by the forward process. In this way, we avoid cross-position dependency in the backward process
+which is relatively slower but produces tighter bounds. Combined with the forward process, the
+complexity of the backward process is reduced by O(n) for input length n, while the computed
+bounds remain comparably tight. Our contributions are summarized below:
+• We propose an effective and efﬁcient algorithm for verifying the robustness of Transformers
+with self-attention layers. To our best knowledge, this is the ﬁrst method for verifying
+Transformers.
+• We resolve key challenges in verifying Transformers, including cross-nonlinearity and
+cross-position dependency. Our bounds are signiﬁcantly tighter than those by adapting
+Interval Bound Propagation (IBP) (Mirman et al., 2018; Gowal et al., 2018).
+• We quantitatively and qualitatively show that the certiﬁed bounds computed by our al-
+gorithm consistently reﬂect the importance of input words in sentiment analysis, which
+justiﬁes that these bounds are meaningful in practice and they shed light on interpreting
+Transformers.
+2
+RELATED WORK
+Robustness Veriﬁcation for Neural Networks.
+Given an input x0 and a small region
+Bp(x0, ϵ) := {x | ∥x −x0∥p ≤ϵ}, the goal of robustness veriﬁcation is to verify whether the
+prediction of the neural network is unchanged within this region. This problem can be mathemat-
+ically formulated as Eq. (1). If Eq. (1) can be solved optimally, then we can derive the minimum
+adversarial perturbation of x by conducting binary search on ϵ. Equivalently, we obtain the maxi-
+mum ϵ such that any perturbation within Bp(x0, ϵ) cannot change the predicted label.
+Several works focus on solving Eq. (1) exactly and optimally, using mixed integer linear program-
+ming (MILP) (Tjeng et al., 2019; Dutta et al., 2018), branch and bound (BaB) (Bunel et al., 2018),
+and satisﬁability modulo theory (SMT) (Ehlers, 2017; Katz et al., 2017). Unfortunately, due to
+the nonconvexity of model f, solving Eq. (1) is NP-hard even for a simple ReLU network (Katz
+et al., 2017). Therefore, we can only expect to compute a lower bound of Eq. (1) efﬁciently by using
+relaxations. Many algorithms can be seen as using convex relaxations for non-linear activation func-
+tions (Salman et al., 2019), including using duality (Wong & Kolter, 2018; Dvijotham et al., 2018),
+abstract domains (Gehr et al., 2018; Singh et al., 2018; Mirman et al., 2018; Singh et al., 2019),
+layer-by-layer reachability analysis (Wang et al., 2018b; Weng et al., 2018; Zhang et al., 2018;
+Gowal et al., 2018) and semi-deﬁnite relaxations (Raghunathan et al., 2018; Dvijotham et al., 2019).
+2
+
+Published as a conference paper at ICLR 2020
+Additionally, robustness veriﬁcation can rely on analysis on local Lipschitz constants (Hein & An-
+driushchenko, 2017; Zhang et al., 2019). However, existing methods are mostly limited to verifying
+networks with relatively simple architectures, such as feed-forward networks and RNNs (Wang et al.,
+2018a; Akintunde et al., 2019; Ko et al., 2019), while none of them are able to handle Transformers.
+Transformers and Self-Attentive Models.
+Transformers (Vaswani et al., 2017) based on self-
+attention mechanism, further with pre-training on large-scale corpora, such as BERT (Devlin et al.,
+2019), XLNet (Yang et al., 2019), RoBERTa (Liu et al., 2019), achieved state-of-the-art performance
+on many NLP tasks. Self-attentive models are also useful beyond NLP, including VisualBERT on
+vision and language applications (Li et al., 2019b; Su et al., 2019), image transformer for image gen-
+eration (Parmar et al., 2018), acoustic models for speech recognition (Zhou et al., 2018), sequential
+recommendation (Kang & McAuley, 2018) and graph embedding (Li et al., 2019a).
+The robustness of NLP models has been studied, especially many methods have been proposed to
+generate adversarial examples (Papernot et al., 2016; Jia & Liang, 2017; Zhao et al., 2017; Alzantot
+et al., 2018; Cheng et al., 2018; Ebrahimi et al., 2018; Shi et al., 2019). In particular, Hsieh et al.
+(2019) showed that Transformers are more robust than LSTMs. However, there is not much work
+on robustness veriﬁcation for NLP models. Ko et al. (2019) veriﬁed RNN/LSTM. Jia et al. (2019);
+Huang et al. (2019) used Interval Bound Propagation (IBP) for certiﬁed robustness training of CNN
+and LSTM. In this paper, we propose the ﬁrst veriﬁcation method for Transformers.
+3
+METHODOLOGY
+We aim to verify the robustness of a Transformer whose input is a sequence of frames X =
+[x(1), x(2), · · · , x(n)]. We take binary text classiﬁcation as a running example, where x(i) is a word
+embedding and the model outputs a score yc(X) for each class c (c ∈{0, 1}). Nevertheless, our
+method for verifying Transformers is general and can also be applied in other applications.
+For a clean input sequence X0 = [x(1)
+0 , x(2)
+0 , · · · , x(n)
+0 ] correctly classiﬁed by the model, let P =
+{r1, r2, · · · , rt}(1 ≤rk ≤n) be the set of perturbed positions, where t is the number of perturbed
+positions. Thus the perturbed input belongs to Sϵ := {X = [x(1), x(2), · · · , x(n)] : ∥x(rk) −
+x(rk)
+0
+∥p ≤ϵ, 1 ≤k ≤t, x(i) = x(i)
+0 , ∀i /∈P}. Assuming that c is the gold class, the goal of
+robustness veriﬁcation is to compute
+
+min
+X∈S yc(X) −y1−c(X)
+
+:= δϵ.
+If δϵ > 0, the output score of the correct class is always larger than the incorrect one for any input
+within Sϵ. As mentioned previously, computing the exact values of δϵ is NP-hard, and thus our goal
+is to efﬁciently compute a lower bound δL
+ϵ ≤δϵ.
+3.1
+BASE FRAMEWORK
+We obtain δL
+ϵ (X) by computing the bounds of each neuron when X is perturbed within Sϵ (δL
+ϵ can
+be regarded as a ﬁnal neuron). A Transformer layer can be decomposed into a number of sub-layers,
+where each sub-layer contains neurons after some operations. These operations can be categorized
+into three categories: 1) linear transformations, 2) unary nonlinear functions, and 3) operations in
+self-attention. Each sub-layer contains n positions in the sequence and each position contains a
+group of neurons. We assume that the Transformer we verify has m sub-layers in total, and the
+value of the j-th neuron at the i-th position in the l-th sub-layer is Φ(l,i)
+j
+(X), where Φ(l,i)(X) is a
+vector for the speciﬁed sub-layer and position. Specially, Φ(0,i) = x(i) taking l = 0. We aim to
+compute a global lower bound f (l,i),L
+j
+and a global upper bound f (l,i),U
+j
+of Φ(l,i)
+j
+(X) for X ∈Sϵ.
+We compute bounds from the ﬁrst sub-layer to the last sub-layer. For neurons in the l-th layer, we
+aim to represent their bounds as linear functions of neurons in a previous layer, the l′-th layer:
+n
+X
+k=1
+Λ(l,i,l′,k),L
+j,:
+Φ(l′,k)(X) + ∆(l,i,l′),L
+j
+≤Φ(l,i)
+j
+(X) ≤
+n
+X
+k=1
+Λ(l,i,l′,k),U
+j,:
+Φ(l′,k)(X) + ∆(l,i,l′),U
+j
+,
+(2)
+3
+
+Published as a conference paper at ICLR 2020
+where Λ(l,i,l′,k),L, ∆(l,i,l′),L and Λ(l,i,l′,k),U, ∆(l,i,l′),U are parameters of linear lower and upper
+bounds respectively. Using linear bounds enables us to efﬁciently compute bounds with a reasonable
+tightness. We initially have Λ(l,i,l,i),L = Λ(l,i,l,i),U = I and ∆(l,i,l),L = ∆(l,i,l),U = 0. Thereby
+the right-hand-side of Eq. (2) equals to Φ(l,i)
+j
+(X) when l′ = l. Generally, we use a backward
+process to propagate the bounds to previous sub-layers, by substituting Φ(l′,i) with linear functions
+of previous neurons. It can be recursively conducted until the input layer l′ = 0. Since Φ(0,k) =
+x(k) = x(k)
+0 (∀k /∈P) is constant, we can regard the bounds as linear functions of the perturbed
+embeddings Φ(0,rk) = x(rk)(1 ≤k ≤t), and take the global bounds for x(rk) ∈Bp(x(rk)
+0
+, ϵ):
+f (l,i),L
+j
+= −ϵ
+t
+X
+k=1
+∥Λ(l,i,0,rk),L
+j,:
+∥q +
+n
+X
+k=1
+Λ(l,i,0,k),L
+j,:
+x(k)
+0
++ ∆(l,i,0),L
+j
+,
+(3)
+f (l,i),U
+j
+= ϵ
+t
+X
+k=1
+∥Λ(l,i,0,rk),U
+j,:
+∥q +
+n
+X
+k=1
+Λ(l,i,0,k),U
+j,:
+x(k)
+0
++ ∆(l,i,0),U
+j
+,
+(4)
+where 1/p + 1/q = 1 with p, q ≥1. These steps resemble to CROWN (Zhang et al., 2018) which is
+proposed to verify feed-forward networks. We further support verifying self-attentive Transformers
+which are more complex than feed-forward networks. Moreover, unlike CROWN that conducts a
+fully backward process, we combine the backward process with a forward process (see Sec. 3.3) to
+reduce the computational complexity of verifying Transformers.
+3.2
+LINEAR TRANSFORMATIONS AND UNARY NONLINEAR FUNCTIONS
+Linear transformations and unary nonlinear functions are basic operations in neural networks. We
+show how bounds Eq. (2) at the l′-th sub-layer are propagated to the (l′ −1)-th layer.
+Linear Transformations
+If the l′-th sub-layer is connected with the (l′ −1)-th sub-layer with a
+linear transformation Φ(l′,k)(X) = W(l′)Φ(l′−1,k)(X) + b(l′) where W(l′), b(l′) are parameters of
+the linear transformation, we propagate the bounds to the (l′−1)-th layer by substituting Φ(l′,k)(X):
+Λ(l,i,l′−1,k),L/U = Λ(l,i,l′,k),L/UW(l′), ∆(l,i,l′−1),L/U = ∆(l,i,l′),L/U+
+ n
+X
+k=1
+Λ(l,i,l′,k),L/U
+!
+b(l′),
+where “L/U” means that the equations hold for both lower bounds and upper bounds respectively.
+Unary Nonlinear Functions
+If the l′-th layer is obtained from the (l′ −1)-th layer with an unary
+nonlinear function Φ(l′,k)
+j
+(X) = σ(l′)(Φ(l′−1,k)
+j
+(X)), to propagate linear bounds over the nonlinear
+function, we ﬁrst bound σ(l′)(Φ(l′−1,k)
+j
+(X)) with two linear functions of Φ(l′−1,k)
+j
+(X):
+α(l′,k),L
+j
+Φ(l′−1,k)
+j
+(X) + β(l′,k),L
+j
+≤σ(l′)(Φ(l′−1,k)
+j
+(X)) ≤α(l′,k),U
+j
+Φ(l′−1,k)
+j
+(X) + β(l′,k),U
+j
+,
+where α(l′,k),L/U
+j
+, β(l′,k),L/U
+j
+are parameters such that the inequation holds true for all Φ(l′−1,k)
+j
+(X)
+within its bounds computed previously. Such linear relaxations can be done for different functions,
+respectively. We provide detailed bounds for functions involved in Transformers in Appendix B.
+We then back propagate the bounds:
+Λ(l,i,l′−1,k),L/U
+:,j
+= α(l′,k),L/U
+j
+Λ(l,i,l′,k),L/U
+:,j,+
++ α(l′,k),U/L
+j
+Λ(l,i,l′,k),L/U
+:,j,−
+,
+∆(l,i,l′−1),L/U
+j
+= ∆(l,i,l′),L/U
+j
++
+ n
+X
+k=1
+β(l′,k),L/U
+j
+Λ(l,i,l′,k),L/U
+:,j,+
++ β(l′,k),U/L
+j
+Λ(l,i,l′,k),L/U
+:,j,−
+!
+,
+where Λ(l,i,l′,k),L/U
+:,j,+
+and Λ(l,i,l′,k),L/U
+:,j,−
+mean to retain positive and negative elements in vector
+Λ(l,i,l′,k),L/U
+:,j
+respectively and set other elements to 0.
+4
+
+Published as a conference paper at ICLR 2020
+3.3
+SELF-ATTENTION MECHANISM
+Self-attention layers are the most challenging parts for verifying Transformers. We assume that
+Φ(l−1,i)(X) is the input to a self-attention layer. We describe our method for computing bounds for
+one attention head, and bounds for different heads of the multi-head attention in Transformers can
+be easily concatenated. Φ(l−1,i)(X) is ﬁrst linearly projected to queries q(l,i)(X), keys k(l,i)(X),
+and values v(l,i)(X) with different linear projections, and their bounds can be obtained as described
+in Sec. 3.2. We also keep their linear bounds that are linear functions of the perturbed embeddings.
+For convenience, let x(r) = x(r1) ⊕x(r2) ⊕· · · x(rt), where ⊕indicates vector concatenation, and
+thereby we represent the linear bounds as linear functions of x(r):
+Ω(l,i),q/k/v,L
+j,:
+x(r) + Θ(l,i),q/k/v,L
+j
+≤(q/k/v)(l,i)
+j
+(X) ≤Ω(l,i),q/k/v,U
+j,:
+x(r) + Θ(l,i),q/k/v,U
+j
+,
+where q/k/v and q/k/v mean that the inequation holds true for queries, keys and values respec-
+tively.
+We then bound the output of the self-attention layer starting from q(l,i)(X), k(l,i)(X),
+v(l,i)(X).
+Bounds of Multiplications and Divisions
+We bound multiplications and divisions in the self-
+attention mechanism with linear functions. We aim to bound bivariate function z = xy or z =
+x
+y (y > 0) with two linear functions zL = αLx + βLy + γL and zU = αUx + βUy + γU, where
+x ∈[lx, ux], y ∈[ly, uy] are bounds of x, y obtained previously. For z = xy, we derive optimal
+parameters: αL = ly, αU = uy, βL = βU = lx, γL = −lxly, γU = −lxuy. We provide a proof in
+Appendix C. However, directly bounding z = x
+y is tricky; fortunately, we can bound it indirectly by
+ﬁrst bounding a unary function y = 1
+y and then bounding the multiplication z = xy.
+A Forward Process
+For the self-attention mechanism, instead of using the backward process like
+CROWN (Zhang et al., 2018), we compute bounds with a forward process which we will show later
+that it can reduce the computational complexity. Attention scores are computed from q(l,i)(X) and
+k(l,i)(X): S(l)
+i,j = (q(l,i)(X))T k(l,j)(X) = Pdqk
+k=1 q(l,i)
+k
+(X)k(l,j)
+k
+(X), where dqk is the dimension
+of q(l,i)(X) and k(l,j)(X). For each multiplication q(l,i)
+k
+(X)k(l,j)
+k
+(X), it is bounded by:
+q(l,i)
+k
+(X)k(l,j)
+k
+(X) ≥α(l,i,j),L
+k
+q(l,i)
+k
+(X) + β(l,i,j),L
+k
+k(l,j)
+k
+(X) + γ(l,i,j),L
+k
+,
+q(l,i)
+k
+(X)k(l,j)
+k
+(X) ≤α(l,i,j),U
+k
+q(l,i)
+k
+(X) + β(l,i,j),U
+k
+k(l,j)
+k
+(X) + γ(l,i,j),U
+k
+.
+We then obtain the bounds of S(l)
+i,j:
+Ω(l,i),s,L
+j,:
+x(r) + Θ(l,i),s,L
+j
+≤S(l)
+i,j ≤Ω(l,i),s,U
+j,:
+x(r) + Θ(l,i),s,U
+j
+,
+Ω(l,i),s,L/U
+j,:
+= α(l,i,j),L/U
+k
+(
+X
+α(l,i,j),L/U
+k
+>0
+Ω(l,i),q,L/U
+k,:
++
+X
+α(l,i,j),L/U
+k
+<0
+Ω(l,i),q,U/L
+k,:
+)+
+β(l,i,j),L/U
+k
+(
+X
+β(l,i,j),L/U
+k
+>0
+Ω(l,j),k,L/U
+k,:
++
+X
+β(l,i,j),L/U
+k
+<0
+Ω(l,j),k,U/L
+k,:
+),
+Θ(l,i),s,L/U
+j
+= α(l,i,j),L/U
+k
+(
+X
+α(l,i,j),L/U
+k
+>0
+Θ(l,i),q,L/U
+k
++
+X
+α(l,i,j),L/U
+k
+<0
+Θ(l,i),q,U/L
+k
+)+
+β(l,i,j),L/U
+k
+(
+X
+β(l,i,j),L/U
+k
+>0
+Θ(l,j),k,L/U
+k
++
+X
+β(l,i,j),L/U
+k
+<0
+Θ(l,j),k,U/L
+k
+) +
+dqk
+X
+k=1
+γ(l,i,j),L/U
+k
+.
+In this way, linear bounds of q(l,i)(X) and k(l,i)(X) are forward propagated to S(l)
+i,j. Attention scores
+are normalized into attention probabilities with a softmax, i.e. ˜S(l)
+i,j = exp(S(l)
+i,j)/(Pn
+k=1 exp(S(l)
+i,k)),
+where ˜S(l)
+i,j is a normalized attention probability. exp(S(l)
+i,j) is an unary nonlinear function and can
+5
+
+Published as a conference paper at ICLR 2020
+be bounded by α(l),L/U
+i,j
+S(l)
+i,j +β(l),L/U
+i,j
+. So we forward propagate bounds of S(l)
+i,j to bound exp(S(l)
+i,j)
+with Ω(l,i),e,L/U
+j,:
+x(r) + Θ(l,i),e,L/U
+j
+, where:
+
+Ω(l,i),e,L/U
+j,:
+= α(l),L/U
+i,j
+Ω(l,i),s,L/U
+j,:
+Θ(l,i),e,L/U
+j
+= α(l),L/U
+i,j
+Θ(l,i),s,L/U
+j
++ β(l),L/U
+i,j
+α(l),L/U
+i,j
+≥0,
+Ω(l,i),e,L/U
+j,:
+= α(l),L/U
+i,j
+Ω(l,i),s,U/L
+j,:
+Θ(l,i),e,L/U
+j
+= α(l),L/U
+i,j
+Θ(l,i),s,U/L
+j
++ β(l),L/U
+i,j
+α(l),L/U
+i,j
+< 0.
+By summing up bounds of each exp(S(l)
+i,k), linear bounds can be further propagated to
+Pn
+k=1 exp(S(l)
+i,k). With bounds of exp(S(l)
+i,j) and Pn
+k=1 exp(S(l)
+i,k) ready, we forward propagate
+the bounds to ˜S(l)
+i,j with a division similarly to bounding q(l,i)
+k
+(X)k(l,j)
+k
+(X). The output of the
+self-attention Φ(l,i)(X) is obtained with a summation of v(l,j)(X) weighted by attention probabil-
+ity ˜S(l)
+i,k: Φ(l,i)
+j
+(X) = Pn
+k=1 ˜S(l)
+i,kv(l,k)
+j
+(X), which can be regarded as a dot product of ˜S(l)
+i
+and
+˜v(l,j)
+k
+(X), where ˜v(l,j)
+k
+(X) = v(l,k)
+j
+(X) whose bounds can be obtained from those of v(l,k)
+j
+(X)
+with a transposing. Therefore, bounds of ˜S(l)
+i,k and ˜v(l,j)
+k
+(X) can be forward propagated to Φ(l,i)(X)
+similarly to bounding S(l)
+i,j. In this way, we obtain the output bounds of the self-attention:
+Ω(l′,i),Φ,L
+j,:
+x(r) + Θ(l′,i),Φ,L
+j
+≤Φ(l′,i)(X) ≤Ω(l′,i),Φ,U
+j,:
+x(r) + Θ(l′,i),Φ,U
+j
+.
+(5)
+Recall that x(r) is a concatenation of x(r1), x(r2), · · · , x(rt). We can split Ω(l′,i),Φ,L/U
+j,:
+into t vec-
+tors with equal dimensions, Ω(l′,i,1),Φ,L/U
+j,:
+, Ω(l′,i,2),Φ,L/U
+j,:
+, · · · , Ω(l′,i,t),Φ,L/U
+j,:
+, such that Eq. (5)
+becomes
+t
+X
+k=1
+Ω(l′,i,k),Φ,L
+j,:
+x(rk) + Θ(l′,i),Φ,L
+j
+≤Φ(l′,i)(X) ≤
+t
+X
+k=1
+Ω(l′,i,k),Φ,U
+j,:
+x(rk) + Θ(l′,i),Φ,U
+j
+.
+(6)
+Backward Process to Self-Attention Layers
+When computing bounds for a later sub-layer, the l-
+th sub-layer, using the backward process, we directly propagate the bounds at the the closest previous
+self-attention layer assumed to be the l′-th layer, to the input layer, and we skip other previous sub-
+layers. The bounds propagated to the l′-th layer are as Eq. (2). We substitute Φ(l′,k)(X) with linear
+bounds in Eq. (6):
+Λ(l,i,0,rk),L/U
+j,:
+=
+n
+X
+k′=1
+(Λ(l,i,l′,k′),L/U
+j,:,+
+Ω(l′,k′,k),Φ,L/U
+j,:
++Λ(l,i,l′,k′),L/U
+j,:,−
+Ω(l′,k′,k),Φ,U/L
+j,:
+)(1 ≤k ≤t),
+Λ(l,i,0,k),L/U
+j,:
+= 0 (∀k /∈P),
+∆(l,i,0),L/U
+j
+= ∆(l,i,l′,L/U)
+j
++
+n
+X
+k=1
+Λ(l,i,l′,k),L/U
+j,:,+
+Θ(l′,k),Φ,L/U
+j
++ Λ(l,i,l′,k),L/U
+j,:,−
+Θ(l′,k),Φ,U/L
+j
+.
+We take global bounds as Eq. (3) and Eq. (4) to obtain the bounds of the l-th layer.
+Advantageous of Combining the Backward Process with a Forward Process
+Introducing a
+forward process can signiﬁcantly reduce the complexity of verifying Transformers. With the back-
+ward process only, we need to compute Λ(l,i,l′,k) and ∆(l,i,l′) (l′ ≤l), where the major cost is on
+Λ(l,i,l′,k) and there are O(m2n2) such matrices to compute. The O(n2) factor is from the depen-
+dency between all pairs of positions in the input and output respectively, which makes the algorithm
+inefﬁcient especially when the input sequence is long. In contrast, the forward process represents
+the bounds as linear functions of the perturbed positions only instead of all positions by comput-
+ing Ω(l,i) and Θ(l,i). Imperceptible adversarial examples may not have many perturbed positions
+(Gao et al., 2018; Ko et al., 2019), and thus we may assume that the number of perturbed positions,
+t, is small. The major cost is on Ω(l,i) while there are only O(mn) such matrices and the sizes
+of Λ(l,i,l′,k) and Ω(l,i) are relatively comparable for a small t. We combine the backward process
+and the forward process. The number of matrices Ωin the forward process is O(mn), and for the
+backward process, since we do not propagate bounds over self-attention layers and there is no cross-
+position dependency in other sub-layers, we only compute Λ(l,i,l′,k) such that i = k, and thus the
+number of matrices Λ is reduced to O(m2n). Therefore, the total number of matrices Λ and Ωwe
+compute is O(m2n) and is O(n) times smaller than O(m2n2) when only the backward process is
+used. Moreover, the backward process makes bounds tighter compared to solely the forward one, as
+we explain in Appendix D.
+6
+
+Published as a conference paper at ICLR 2020
+4
+EXPERIMENTS
+To demonstrate the effectiveness of our algorithm, we compute certiﬁed bounds for several senti-
+ment classiﬁcation models and perform an ablation study to show the advantage of combining the
+backward and forward processes. We also demonstrate the meaningfulness of our certiﬁed bounds
+with an application on identifying important words.
+4.1
+DATASETS AND MODELS
+We use two datasets: Yelp (Zhang et al., 2015) and SST (Socher et al., 2013). Yelp consists of
+560,000/38,000 examples in the training/test set and SST consists of 67,349/872/1,821 examples in
+the training/development/test set. Each example is a sentence or a sentence segment (for the training
+data of SST only) labeled with a binary sentiment polarity.
+We verify the robustness of Transformers trained from scratch. For the main experiments, we con-
+sider N-layer models (N ≤3), with 4 attention heads, hidden sizes of 256 and 512 for self-attention
+and feed-forward layers respectively, and we use ReLU activations for feed-forward layers. We re-
+move the variance related terms in layer normalization, making Transformers veriﬁcation bounds
+tighter while the clean accuracies remain comparable (see Appendix E for discussions). Although
+our method can be in principal applied to Transformers with any number of layers, we do not use
+large-scale pre-trained models such as BERT because they are too challenging to be tightly veriﬁed
+with the current technologies.
+4.2
+CERTIFIED BOUNDS
+Dataset
+N
+Acc.
+ℓp
+Upper
+Lower (IBP)
+Lower (Ours)
+Ours vs Upper
+Min
+Avg
+Min
+Avg
+Min
+Avg
+Min
+Avg
+Yelp
+1
+91.5
+ℓ1
+9.085
+13.917
+1.4E-4
+3.1E-4
+1.423
+1.809
+16%
+13%
+ℓ2
+0.695
+1.005
+1.4E-4
+3.1E-4
+0.384
+0.483
+55%
+48%
+ℓ∞
+0.117
+0.155
+1.4E-4
+3.1E-4
+0.034
+0.043
+29%
+27%
+2
+91.5
+ℓ1
+10.228
+15.452
+1.4E-7
+2.2E-7
+0.389
+0.512
+4%
+3%
+ℓ2
+0.773
+1.103
+1.4E-7
+2.2E-7
+0.116
+0.149
+15%
+14%
+ℓ∞
+0.122
+0.161
+1.4E-7
+2.2E-7
+0.010
+0.013
+9%
+8%
+3
+91.6
+ℓ1
+11.137
+15.041
+4.3E-10
+7.1E-10
+0.152
+0.284
+1%
+2%
+ℓ2
+0.826
+1.090
+4.3E-10
+7.1E-10
+0.042
+0.072
+5%
+7%
+ℓ∞
+0.136
+0.187
+4.3E-10
+7.1E-10
+0.004
+0.006
+3%
+3%
+SST
+1
+83.2
+ℓ1
+7.418
+8.849
+2.4E-4
+2.7E-4
+2.503
+2.689
+34%
+30%
+ℓ2
+0.560
+0.658
+2.4E-4
+2.7E-4
+0.418
+0.454
+75%
+69%
+ℓ∞
+0.091
+0.111
+2.4E-4
+2.7E-4
+0.033
+0.036
+36%
+32%
+2
+83.5
+ℓ1
+6.781
+8.367
+3.6E-7
+3.8E-7
+1.919
+1.969
+28%
+24%
+ℓ2
+0.520
+0.628
+3.6E-7
+3.8E-7
+0.305
+0.315
+59%
+50%
+ℓ∞
+0.085
+0.105
+3.6E-7
+3.8E-7
+0.024
+0.024
+28%
+23%
+3
+83.9
+ℓ1
+6.475
+7.877
+5.7E-10
+6.7E-10
+1.007
+1.031
+16%
+13%
+ℓ2
+0.497
+0.590
+5.7E-10
+6.7E-10
+0.169
+0.173
+34%
+29%
+ℓ∞
+0.084
+0.101
+5.7E-10
+6.7E-10
+0.013
+0.014
+16%
+13%
+Table 1: Clean accuracies and computed bounds for 1-position perturbation. Bounds include upper
+bounds (obtained by an enumeration based method), certiﬁed lower bounds by IBP and our method
+respectively. We also report the gap between upper bounds and our lower bounds (represented as the
+percentage of lower bounds relative to upper bounds). We compute bounds for each possible option
+of perturbed positions and report the minimum (“Min”) and average (“Avg”) among them.
+N
+Yelp
+SST
+Lower (IBP)
+Lower (Ours)
+Lower (IBP)
+Lower (Ours)
+Min
+Avg
+Min
+Avg
+Min
+Avg
+Min
+Avg
+1
+6.5E-5
+1.2E-4
+0.242
+0.290
+1.1E-4
+1.1E-4
+0.212
+0.229
+2
+6.2E-8
+8.6E-8
+0.060
+0.078
+1.5E-7
+1.5E-7
+0.145
+0.149
+3
+2.8E-10
+4.4E-10
+0.023
+0.035
+3.3E-10
+4.5E-10
+0.081
+0.083
+Table 2: Bounds by IBP and our method for 2-position perturbation constrained by ℓ2-norm.
+7
+
+Published as a conference paper at ICLR 2020
+We compute certiﬁed lower bounds for different models on different datasets. We include 1-position
+perturbation constrained by ℓ1/ℓ2/ℓ∞-norms and 2-position perturbation constrained by ℓ2-norm.
+We compare our lower bounds with those computed by the Interval Bound Propagation (IBP) (Gowal
+et al., 2018) baseline. For 1-position perturbation, we also compare with upper bounds computed
+by enumerating all the words in the vocabulary and ﬁnding the word closest to the original one such
+that the word substitution alters the predicted label. This method has an exponential complexity with
+respect to the vocabulary size and can hardly be extended to perturbations on 2 or more positions;
+thus we do not include upper bounds for 2-position perturbation. For each example, we enumerate
+possible options of perturbed positions (there are
+ n
+t
+
+options), and we integrate results from different
+options by taking the minimum or average respectively. We report the average results on 10 correctly
+classiﬁed random test examples with sentence lengths no more than 32 for 1-position perturbation
+and 16 for 2-position perturbation. Table 1 and Table 2 present the results for 1-position and 2-
+position perturbation respectively. Our certiﬁed lower bounds are signiﬁcantly larger and thus tighter
+than those by IBP. For 1-position perturbation, the lower bounds are consistently smaller than the
+upper bounds, and the gap between the upper bounds and our lower bounds is reasonable compared
+with that in previous work on veriﬁcation of feed-forward networks, e.g., in (Weng et al., 2018;
+Zhang et al., 2018) the upper bounds are in the order of 10 times larger than lower bounds. This
+demonstrates that our proposed method can compute robustness bounds for Transformers in a similar
+quality to the bounds of simpler neural networks.
+4.3
+EFFECTIVENESS OF COMBINING THE BACKWARD PROCESS WITH A FORWARD PROCESS
+Dataset
+Acc.
+ℓp
+Fully-Forward
+Fully-Backward
+Backward & Forward
+Min
+Avg
+Time
+Min
+Avg
+Time
+Min
+Avg
+Time
+Yelp
+91.3
+ℓ1
+2.122
+2.173
+12.6
+3.485
+3.737
+141.4
+3.479
+3.729
+24.0
+ℓ2
+0.576
+0.599
+12.4
+0.867
+0.947
+140.4
+0.866
+0.946
+26.0
+ℓ∞
+0.081
+0.084
+12.6
+0.123
+0.136
+143.9
+0.123
+0.136
+26.4
+SST
+83.3
+ℓ1
+1.545
+1.592
+13.7
+1.891
+1.961
+177.6
+1.891
+1.961
+26.5
+ℓ2
+0.352
+0.366
+12.6
+0.419
+0.439
+178.8
+0.419
+0.439
+24.3
+ℓ∞
+0.048
+0.050
+14.6
+0.058
+0.061
+181.3
+0.058
+0.061
+24.3
+Table 3: Comparison of certiﬁed lower bounds and computation time (sec) by different methods.
+In the following, we show the effectiveness of combining the backward process with a forward
+process. We compare our proposed method (Backward & Forward) with two variations: 1) Fully-
+Forward propagates bounds in a forward manner for all sub-layers besides self-attention layers; 2)
+Fully-Backward computes bounds for all sub-layers including self-attention layers using the back-
+ward bound propagation and without the forward process. We compare the tightness of bounds and
+computation time of the three methods. We use smaller models with the hidden sizes reduced by
+75%, and we use 1-position perturbation only, to accommodate Fully-Backward with large computa-
+tional cost. Experiments are conducted on an NVIDIA TITAN X GPU. Table 3 presents the results.
+Bounds by Fully-Forward are signiﬁcantly looser while those by Fully-Backward and Backward &
+Forward are comparable. Meanwhile, the computation time of Backward & Forward is signiﬁcantly
+shorter than that of Fully-Backward. This demonstrates that our method of combining the backward
+and forward processes can compute comparably tight bounds much more efﬁciently.
+4.4
+IDENTIFYING WORDS IMPORTANT TO PREDICTION
+The certiﬁed lower bounds can reﬂect how sensitive a model is to the perturbation of each input
+word. Intuitively, if a word is more important to the prediction, the model is more sensitive to its
+perturbation. Therefore, the certiﬁed lower bounds can be used to identify important words. In
+the following, we conduct an experiment to verify whether important words can be identiﬁed by
+our certiﬁed lower bounds. We use a 1-layer Transformer classiﬁer under 1-position perturbation
+constrained by ℓ2-norm. The certiﬁed lower bounds are normalized by the norm of the unperturbed
+word embeddings respectively, when they are used for identifying the most/least important words.
+We compare our method with two baselines that also estimate local vulnerability: 1) Upper uses
+upper bounds; 2) Gradient identiﬁes the word whose embedding has the largest ℓ2-norm of gradients
+as the most important and vice versa.
+8
+
+Published as a conference paper at ICLR 2020
+Method
+Importance Score
+Words Identiﬁed from 10 Examples on the Yelp Dataset (split by “ / ”)
+(on SST)
+Most Important Words or Symbols
+Grad
+0.47
+terrible / great / diner / best / best / food / service / food / perfect / best
+Upper
+0.45
+terrible / we / . / best / best / and / slow / great / this / best
+Ours
+0.57
+terrible / great / diner / best / best / good / slow / great / perfect / best
+Least Important Words or Symbols
+Grad
+0.40
+. / decadent / . / . / had / and / place / . / ! / .
+Upper
+0.24
+. / . / typical / boba / i / dark / star / atmosphere / & / boba
+Ours
+0.01
+. / . / . / the / . / . / food / . / . / the
+Table 4: Average importance scores of the most/least important words identiﬁed from 100 examples
+respectively on SST by different methods. For the most important words identiﬁed, larger important
+scores are better, and vice versa. Additionally, we show most/least important words identiﬁed from
+10 examples on the Yelp dataset. Boldfaced words are considered to have strong sentiment polarities,
+and they should appear as most important words rather than least important ones.
+Quantitative Analysis on SST
+SST contains sentiment labels for all phrases on parse trees, where
+the labels range from very negative (0) to very positive (4), and 2 for neutral. For each word,
+assuming its label is x, we take |x −2|, i.e., the distance to the neutral label, as the importance
+score, since less neutral words tend to be more important for the sentiment polarity of the sentence.
+We evaluate on 100 random test input sentences and compute the average importance scores of the
+most or least important words identiﬁed from the examples. In Table 4, compared to the baselines
+(“Upper” and “Grad”), the average importance score of the most important words identiﬁed by our
+lower bounds are the largest, while the least important words identiﬁed by our method have the
+smallest average score. This demonstrates that our method identiﬁes the most and least important
+words more accurately compared to baseline methods.
+Qualitative Analysis on Yelp
+We further analyze the results on a larger dataset, Yelp. Since Yelp
+does not provide per-word sentiment labels, importance scores cannot be computed as on SST. Thus,
+we demonstrate a qualitative analysis. We use 10 random test examples and collect the words iden-
+tiﬁed as the most and least important word in each example. In Table 4, most words identiﬁed as the
+most important by certiﬁed lower bounds are exactly the words reﬂecting sentiment polarities (bold-
+faced words), while those identiﬁed as the least important words are mostly stopwords. Baseline
+methods mistakenly identify more words containing no sentiment polarity as the most important.
+This again demonstrates that our certiﬁed lower bounds identify word importance better than base-
+lines and our bounds provide meaningful interpretations in practice. While gradients evaluate the
+sensitivity of each input word, this evaluation only holds true within a very small neighborhood
+(where the classiﬁer can be approximated by a ﬁrst-order Taylor expansion) around the input sen-
+tence. Our certiﬁed method gives valid lower bounds that hold true within a large neighborhood
+speciﬁed by a perturbation set S, and thus it provides more accurate results.
+5
+CONCLUSION
+We propose the ﬁrst robustness veriﬁcation method for Transformers, and tackle key challenges in
+verifying Transformers, including cross-nonlinearity and cross-position dependency. Our method
+computes certiﬁed lower bounds that are signiﬁcantly tighter than those by IBP. Quantitative and
+qualitative analyses further show that our bounds are meaningful and can reﬂect the importance of
+different words in sentiment analysis.
+ACKNOWLEDGEMENT
+This work is jointly supported by Tsinghua Scholarship for Undergraduate Overseas Studies, NSF
+IIS1719097 and IIS1927554, and NSFC key project with No. 61936010 and regular project with
+No. 61876096.
+REFERENCES
+Michael E Akintunde, Andreea Kevorchian, Alessio Lomuscio, and Edoardo Pirovano. Veriﬁcation
+of rnn-based neural agent-environment systems. In Proceedings of the 33th AAAI Conference on
+9
+
+Published as a conference paper at ICLR 2020
+Artiﬁcial Intelligence (AAAI19). Honolulu, HI, USA. AAAI Press., 2019.
+Moustafa Alzantot, Yash Sharma, Ahmed Elgohary, Bo-Jhang Ho, Mani Srivastava, and Kai-Wei
+Chang. Generating natural language adversarial examples. In EMNLP, pp. 2890–2896, 2018.
+Rudy R Bunel, Ilker Turkaslan, Philip Torr, Pushmeet Kohli, and Pawan K Mudigonda. A uniﬁed
+view of piecewise linear neural network veriﬁcation. In Advances in Neural Information Process-
+ing Systems, pp. 4790–4799, 2018.
+Minhao Cheng, Jinfeng Yi, Huan Zhang, Pin-Yu Chen, and Cho-Jui Hsieh. Seq2sick: Evaluat-
+ing the robustness of sequence-to-sequence models with adversarial examples. arXiv preprint
+arXiv:1803.01128, 2018.
+Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. Bert: Pre-training of deep
+bidirectional transformers for language understanding. In Proceedings of the 2019 Conference of
+the North American Chapter of the Association for Computational Linguistics: Human Language
+Technologies, Volume 1 (Long and Short Papers), pp. 4171–4186, 2019.
+Souradeep Dutta, Susmit Jha, Sriram Sankaranarayanan, and Ashish Tiwari. Output range analy-
+sis for deep feedforward neural networks. In NASA Formal Methods Symposium, pp. 121–138.
+Springer, 2018.
+Krishnamurthy Dvijotham, Robert Stanforth, Sven Gowal, Timothy Mann, and Pushmeet Kohli. A
+dual approach to scalable veriﬁcation of deep networks. UAI, 2018.
+Krishnamurthy Dj Dvijotham, Robert Stanforth, Sven Gowal, Chongli Qin, Soham De, and Push-
+meet Kohli. Efﬁcient neural network veriﬁcation with exactness characterization. UAI, 2019.
+Javid Ebrahimi, Anyi Rao, Daniel Lowd, and Dejing Dou. Hotﬂip: White-box adversarial exam-
+ples for text classiﬁcation. In Proceedings of the 56th Annual Meeting of the Association for
+Computational Linguistics (Volume 2: Short Papers), pp. 31–36, 2018.
+Ruediger Ehlers. Formal veriﬁcation of piece-wise linear feed-forward neural networks. In Interna-
+tional Symposium on Automated Technology for Veriﬁcation and Analysis, pp. 269–286. Springer,
+2017.
+Ji Gao, Jack Lanchantin, Mary Lou Soffa, and Yanjun Qi. Black-box generation of adversarial
+text sequences to evade deep learning classiﬁers. In 2018 IEEE Security and Privacy Workshops
+(SPW), pp. 50–56. IEEE, 2018.
+Timon Gehr, Matthew Mirman, Dana Drachsler-Cohen, Petar Tsankov, Swarat Chaudhuri, and Mar-
+tin Vechev. Ai2: Safety and robustness certiﬁcation of neural networks with abstract interpreta-
+tion. In 2018 IEEE Symposium on Security and Privacy (SP), pp. 3–18. IEEE, 2018.
+Ian J Goodfellow, Jonathon Shlens, and Christian Szegedy. Explaining and harnessing adversarial
+examples. arXiv preprint arXiv:1412.6572, 2014.
+Sven Gowal, Krishnamurthy Dvijotham, Robert Stanforth, Rudy Bunel, Chongli Qin, Jonathan Ue-
+sato, Timothy Mann, and Pushmeet Kohli. On the effectiveness of interval bound propagation for
+training veriﬁably robust models. arXiv preprint arXiv:1810.12715, 2018.
+Matthias Hein and Maksym Andriushchenko. Formal guarantees on the robustness of a classiﬁer
+against adversarial manipulation. In Advances in Neural Information Processing Systems (NIPS),
+pp. 2266–2276, 2017.
+Yu-Lun Hsieh, Minhao Cheng, Da-Cheng Juan, Wei Wei, Wen-Lian Hsu, and Cho-Jui Hsieh. On
+the robustness of self-attentive models. In ACL, pp. 1520–1529, 2019.
+Po-Sen Huang, Robert Stanforth, Johannes Welbl, Chris Dyer, Dani Yogatama, Sven Gowal, Krish-
+namurthy Dvijotham, and Pushmeet Kohli. Achieving veriﬁed robustness to symbol substitutions
+via interval bound propagation. In Proceedings of the 2019 Conference on Empirical Methods in
+Natural Language Processing and the 9th International Joint Conference on Natural Language
+Processing (EMNLP-IJCNLP), pp. 4074–4084, 2019.
+10
+
+Published as a conference paper at ICLR 2020
+Robin Jia and Percy Liang. Adversarial examples for evaluating reading comprehension systems.
+arXiv preprint arXiv:1707.07328, 2017.
+Robin Jia, Aditi Raghunathan, Kerem G¨oksel, and Percy Liang. Certiﬁed robustness to adversarial
+word substitutions. In Proceedings of the 2019 Conference on Empirical Methods in Natural
+Language Processing and the 9th International Joint Conference on Natural Language Process-
+ing (EMNLP-IJCNLP), pp. 4120–4133, 2019.
+Kyle D Julian, Shivam Sharma, Jean-Baptiste Jeannin, and Mykel J Kochenderfer. Verifying aircraft
+collision avoidance neural networks through linear approximations of safe regions. arXiv preprint
+arXiv:1903.00762, 2019.
+Wang-Cheng Kang and Julian McAuley. Self-attentive sequential recommendation. In 2018 IEEE
+International Conference on Data Mining (ICDM), pp. 197–206. IEEE, 2018.
+Guy Katz, Clark Barrett, David L Dill, Kyle Julian, and Mykel J Kochenderfer. Reluplex: An
+efﬁcient smt solver for verifying deep neural networks. In International Conference on Computer
+Aided Veriﬁcation, pp. 97–117. Springer, 2017.
+Ching-Yun Ko, Zhaoyang Lyu, Lily Weng, Luca Daniel, Ngai Wong, and Dahua Lin. Popqorn:
+Quantifying robustness of recurrent neural networks. In International Conference on Machine
+Learning, pp. 3468–3477, 2019.
+Jia Li, Yu Rong, Hong Cheng, Helen Meng, Wenbing Huang, and Junzhou Huang. Semi-supervised
+graph classiﬁcation: A hierarchical graph perspective. In The World Wide Web Conference, pp.
+972–982. ACM, 2019a.
+Liunian Harold Li, Mark Yatskar, Da Yin, Cho-Jui Hsieh, and Kai-Wei Chang. Visualbert: A simple
+and performant baseline for vision and language. arXiv preprint arXiv:1908.03557, 2019b.
+Xuankang Lin, He Zhu, Roopsha Samanta, and Suresh Jagannathan. Art: Abstraction reﬁnement-
+guided training for provably correct neural networks. arXiv preprint arXiv:1907.10662, 2019.
+Yinhan Liu, Myle Ott, Naman Goyal, Jingfei Du, Mandar Joshi, Danqi Chen, Omer Levy, Mike
+Lewis, Luke Zettlemoyer, and Veselin Stoyanov. Roberta: A robustly optimized bert pretraining
+approach. arXiv preprint arXiv:1907.11692, 2019.
+Matthew Mirman, Timon Gehr, and Martin Vechev. Differentiable abstract interpretation for prov-
+ably robust neural networks. In International Conference on Machine Learning, pp. 3575–3583,
+2018.
+Nicolas Papernot, Patrick McDaniel, Ananthram Swami, and Richard Harang. Crafting adversarial
+input sequences for recurrent neural networks. In MILCOM 2016-2016 IEEE Military Communi-
+cations Conference, pp. 49–54. IEEE, 2016.
+Niki Parmar, Ashish Vaswani, Jakob Uszkoreit, Łukasz Kaiser, Noam Shazeer, Alexander Ku, and
+Dustin Tran. Image transformer. arXiv preprint arXiv:1802.05751, 2018.
+Chongli Qin, Brendan O’Donoghue, Rudy Bunel, Robert Stanforth, Sven Gowal, Jonathan Uesato,
+Grzegorz Swirszcz, Pushmeet Kohli, et al. Veriﬁcation of non-linear speciﬁcations for neural
+networks. arXiv preprint arXiv:1902.09592, 2019.
+Aditi Raghunathan, Jacob Steinhardt, and Percy S Liang. Semideﬁnite relaxations for certifying
+robustness to adversarial examples. In Advances in Neural Information Processing Systems, pp.
+10877–10887, 2018.
+Hadi Salman, Greg Yang, Huan Zhang, Cho-Jui Hsieh, and Pengchuan Zhang. A convex relaxation
+barrier to tight robustness veriﬁcation of neural networks. In Advances in Neural Information
+Processing Systems 32, pp. 9832–9842. 2019.
+Zhouxing Shi, Ting Yao, Jingfang Xu, and Minlie Huang. Robustness to modiﬁcation with shared
+words in paraphrase identiﬁcation. arXiv preprint arXiv:1909.02560, 2019.
+11
+
+Published as a conference paper at ICLR 2020
+Andy Shih, Arthur Choi, and Adnan Darwiche. A symbolic approach to explaining bayesian net-
+work classiﬁers. In IJCAI, 2018.
+Gagandeep Singh, Timon Gehr, Matthew Mirman, Markus P¨uschel, and Martin Vechev. Fast and
+effective robustness certiﬁcation. In Advances in Neural Information Processing Systems, pp.
+10825–10836, 2018.
+Gagandeep Singh, Timon Gehr, Markus P¨uschel, and Martin Vechev. An abstract domain for certi-
+fying neural networks. Proceedings of the ACM on Programming Languages, 3(POPL):41, 2019.
+Richard Socher, Alex Perelygin, Jean Wu, Jason Chuang, Christopher D Manning, Andrew Ng,
+and Christopher Potts. Recursive deep models for semantic compositionality over a sentiment
+treebank. In Proceedings of the 2013 conference on empirical methods in natural language pro-
+cessing, pp. 1631–1642, 2013.
+Weijie Su, Xizhou Zhu, Yue Cao, Bin Li, Lewei Lu, Furu Wei, and Jifeng Dai. Vl-bert: Pre-training
+of generic visual-linguistic representations. arXiv preprint arXiv:1908.08530, 2019.
+Christian Szegedy, Wojciech Zaremba, Ilya Sutskever, Joan Bruna, Dumitru Erhan, Ian Goodfellow,
+and Rob Fergus. Intriguing properties of neural networks. arXiv preprint arXiv:1312.6199, 2013.
+Vincent Tjeng, Kai Xiao, and Russ Tedrake. Evaluating robustness of neural networks with mixed
+integer programming. ICLR, 2019.
+Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez,
+Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. In Advances in neural information
+processing systems, pp. 5998–6008, 2017.
+Qinglong Wang, Kaixuan Zhang, Xue Liu, and C Lee Giles. Veriﬁcation of recurrent neural net-
+works through rule extraction. arXiv preprint arXiv:1811.06029, 2018a.
+Shiqi Wang, Kexin Pei, Justin Whitehouse, Junfeng Yang, and Suman Jana. Efﬁcient formal safety
+analysis of neural networks. In Advances in Neural Information Processing Systems, pp. 6367–
+6377, 2018b.
+Shiqi Wang, Kexin Pei, Justin Whitehouse, Junfeng Yang, and Suman Jana. Formal security analysis
+of neural networks using symbolic intervals. In 27th {USENIX} Security Symposium ({USENIX}
+Security 18), pp. 1599–1614, 2018c.
+Tsui-Wei Weng, Huan Zhang, Hongge Chen, Zhao Song, Cho-Jui Hsieh, Luca Daniel, Duane Bon-
+ing, and Inderjit Dhillon. Towards fast computation of certiﬁed robustness for relu networks. In
+International Conference on Machine Learning, pp. 5273–5282, 2018.
+Eric Wong and Zico Kolter. Provable defenses against adversarial examples via the convex outer
+adversarial polytope. In International Conference on Machine Learning, pp. 5283–5292, 2018.
+Yichen Yang and Martin Rinard.
+Correctness veriﬁcation of neural networks.
+arXiv preprint
+arXiv:1906.01030, 2019.
+Zhilin Yang, Zihang Dai, Yiming Yang, Jaime Carbonell, Ruslan Salakhutdinov, and Quoc V
+Le. Xlnet: Generalized autoregressive pretraining for language understanding. arXiv preprint
+arXiv:1906.08237, 2019.
+Huan Zhang, Tsui-Wei Weng, Pin-Yu Chen, Cho-Jui Hsieh, and Luca Daniel. Efﬁcient neural net-
+work robustness certiﬁcation with general activation functions. In Advances in neural information
+processing systems, pp. 4939–4948, 2018.
+Huan Zhang, Pengchuan Zhang, and Cho-Jui Hsieh. Recurjac: An efﬁcient recursive algorithm for
+bounding jacobian matrix of neural networks and its applications. In Proceedings of the AAAI
+Conference on Artiﬁcial Intelligence, volume 33, pp. 5757–5764, 2019.
+Xiang Zhang, Junbo Zhao, and Yann LeCun. Character-level convolutional networks for text clas-
+siﬁcation. In Advances in neural information processing systems, pp. 649–657, 2015.
+12
+
+Published as a conference paper at ICLR 2020
+Zhengli Zhao, Dheeru Dua, and Sameer Singh. Generating natural adversarial examples. arXiv
+preprint arXiv:1710.11342, 2017.
+Shiyu Zhou, Linhao Dong, Shuang Xu, and Bo Xu. Syllable-based sequence-to-sequence speech
+recognition with the transformer in mandarin chinese. arXiv preprint arXiv:1804.10752, 2018.
+13
+
+Published as a conference paper at ICLR 2020
+A
+ILLUSTRATION OF DIFFERENT BOUNDING PROCESSES
+Figure 1: Illustration of three different bounding processes: Fully-Forward (a), Fully-Backward (b),
+and Backward&Forward (c). We show an example of a 2-layer Transformer, where operations can be
+divided into two kinds of blocks, “Feed-forward” and “Self-attention”. “Self-attention” contains op-
+erations in the self-attention mechanism starting from queries, keys, and values, and “Feed-forward”
+contains all the other operations including linear transformations and unary nonlinear functions. Ar-
+rows with solid lines indicate the propagation of linear bounds in a forward manner. Each backward
+arrow Ak →Bk with a dashed line for blocks Ak, Bk indicates that there is a backward bound
+propagation to block Bk when computing bounds for block Ak. Blocks with blue rectangles have
+forward processes inside the blocks, while those with green rounded rectangles have backward pro-
+cesses inside.
+Figure 1 illustrates a comparison of the Fully-Forward, Fully-Backward and Backward & Forward
+processes, for a 2-layer Transformer as an example. For Fully-Forward, there are only forward
+processes connecting adjacent layers and blocks. For Fully-Backward, there are only backward
+processes, and each layer needs a backward bound propagation to all the previous layers. For our
+Backward & Forward algorithm, we use backward processes for the feed-forward parts and forward
+processes for self-attention layers, and for layers after self-attention layers, they no longer need
+backward bound propagation to layers prior to self-attention layers. In this way, we resolve the
+cross-position dependency in verifying Transformers while still keeping bounds comparably tight
+as those by using fully backward processes. Empirical comparison of the three frameworks are
+presented in Sec. 4.3.
+14
+
+Published as a conference paper at ICLR 2020
+B
+LINEAR BOUNDS OF UNARY NONLINEAR FUNCTIONS
+We show in Sec. 3.2 that linear bounds can be propagated over unary nonlinear functions as long
+as the unary nonlinear functions can be bounded with linear functions. Such bounds are determined
+for each neuron respectively, according to the bounds of the input for the function. Speciﬁcally, for
+a unary nonlinear function σ(x), with the bounds of x obtained previously as x ∈[l, u], we aim to
+derive a linear lower bound αLx + βL and a linear upper bound αUx + βU, such that
+αLx + βL ≤σ(x) ≤αUx + βU (∀x ∈[l, u]),
+where parameters αL, βL, αU, βU are dependent on l, u and designed for different functions σ(x)
+respectively. We introduce how the parameters are determined for different unary nonlinear func-
+tions involved in Transformers such that the linear bounds are valid and as tight as possible. Bounds
+of ReLU and tanh has been discussed by Zhang et al. (2018), and we further derive bounds of ex,
+1
+x, x2, √x. x2 and √x are only used when the layer normalization is not modiﬁed for experiments
+to study the impact of our modiﬁcation. For the following description, we deﬁne the endpoints of
+the function to be bounded within range (l, r) as (l, σ(l)) and (u, σ(u)). We describe how the lines
+corresponding to the linear bounds of different functions can be determined, and thereby parameters
+αL, βL, αU, βU can be determined accordingly.
+ReLU
+For ReLU activation, σ(x) = max(x, 0). ReLU is inherently linear on segments (−∞, 0]
+and [0, ∞) respectively, so we make the linear bounds exactly σ(x) for u ≤0 or l ≥0; and for
+l < 0 < u, we take the line passing the two endpoints as the upper bound; and we take σL(x) = 0
+when u < |l| and σL(x) = x when u ≥|l| as the lower bound, to minimize the gap between the
+lower bound and the original function.
+Tanh
+For tanh activation, σ(x) = 1−e−2x
+1+e−2x . tanh is concave for l ≥0, and thus we take the line
+passing the two endpoints as the lower bound and take a tangent line passing ((l+u)/2, σ((l+u)/2)
+as the upper bound. For u ≤0, tanh is convex, and thus we take the line passing the two endpoints
+as the upper bound and take a tangent line passing ((l + u)/2, σ((l + u)/2) as the lower bound. For
+l < 0 < u, we take a tangent line passing the right endpoint and (dL, σ(dL))(dL ≤0) as the lower
+bound, and take a tangent line passing the left endpoint and (dU, σ(dU))(dU ≥0) as the upper
+bound. dL and dU can be found with a binary search.
+Exp
+σ(x) = exp(x) = ex is convex, and thus we take the line passing the two endpoints as
+the upper bound and take a tangent line passing (d, σ(d)) as the lower bound. Preferably, we take
+d = (l + u)/2. However, ex is always positive and used in the softmax for computing normalized
+attention probabilities in self-attention layers, i.e., exp(S(l)
+i,j) and Pn
+k=1 exp(S(l)
+i,k). Pn
+k=1 exp(S(l)
+i,k)
+appears in the denominator of the softmax, and to make reciprocal function 1
+x ﬁnitely bounded, the
+range of x should not pass 0. Therefore, we impose a constraint to force the lower bound function to
+be always positive, i.e., σL(l) > 0, since σL(l) is monotonously increasing. σL
+d (x) = ed(x−d)+ed
+is the tangent line passing (d, σ(d)). So the constraint σL
+d (l) > 0 yields d < l + 1. Hence we take
+d = min((l + u)/2, l + 1 −∆d) where ∆d is a small real value to ensure that d < l + 1 such as
+∆d = 10−2.
+Reciprocal
+For the reciprocal function, σ(x) = 1
+x. It is used in the softmax and layer normaliza-
+tion and its input is limited to have l > 0 by the lower bounds of exp(x), and √x. With l > 0, σ(x)
+is convex. Therefore, we take the line passing the two endpoints as the upper bound. And we take
+the tangent line passing ((l + u)/2, σ((l + u)/2)) as the lower bound.
+Square
+For the square function, σ(x) = x2. It is convex and we take the line passing the two
+endpoints as the upper bound. And we take a tangent line passing (d, σ(d))(d ∈[l, u]) as the lower
+bound. We still prefer to take d = (l + u)/2. x2 appears in the variance term of layer normalization
+and is later passed to a square root function to compute a standard derivation. To make the input to
+the square root function valid, i.e., non-negative, we impose a constraint σL(x) ≥0(∀x ∈[l, u]).
+σL
+d (x) = 2d(x −d) + d2 is the tangent line passing (d, σ(d)). For u ≤0, x2 is monotonously
+decreasing, the constraint we impose is equivalent to σL(u) = 2du −d2 ≥0, and with d ≤0, we
+have d ≥2u. So we take d = max((l + u)/2, 2u). For l ≥0, x2 is monotonously increasing, and
+15
+
+Published as a conference paper at ICLR 2020
+thus the constraint we impose is equivalent to σL(l) = 2dl −d2 ≥0, and with d ≥0, we have
+d ≤2l. So we take d = max((l + u)/2, 2l). And for l < 0 < u, since σL
+d (0) = −d2 is negative for
+d̸ = 0 while d = 0 yields a valid lower bound, we take d = 0.
+Square root
+For the square root function, σ(x) = √x. It is used the to compute a standard
+derivation in layer normalization and its input is limited to be non-negative by the lower bounds of
+x2, and thus l ≥0. σ(x) is concave, and thus we take the line passing the two endpoints as the lower
+bound and take the tangent line passing ((l + u)/2, σ((l + u)/2)) as the upper bound.
+C
+LINEAR BOUNDS OF MULTIPLICATIONS AND DIVISIONS
+We provide a mathematical proof of optimal parameters for linear bounds of multiplications used
+in Sec. 3.3. We also show that linear bounds of division can be indirectly obtained from bounds of
+multiplications and the reciprocal function.
+For each multiplication, we aim to bound z = xy with two linear bounding planes zL = αLx +
+βLy+γL and zU = αUx+βUy+γU, where x and y are both variables and x ∈[lx, ux], y ∈[ly, uy]
+are concrete bounds of x, y obtained from previous layers, such that:
+zL = αLx + βLy + γL ≤z = xy ≤zU = αUx + βUy + γU ∀(x, y) ∈[lx, ux] × [ly, uy].
+Our goal is to determine optimal parameters of bounding planes, i.e., αL, βL, γL, αU, βU, γU, such
+that the bounds are as tight as possible.
+C.1
+LOWER BOUND OF MULTIPLICATIONS
+We deﬁne a difference function F L(x, y) which is the difference between the original function
+z = xy and the lower bound zL = αLx + βLy + γL:
+F L(x, y) = xy −(αLx + βLy + γL).
+To make the bound as tight as possible, we aim to minimize the integral of the difference function
+F L(x, y) on our concerned area (x, y) ∈[lx, ux] × [ly, uy], which is equivalent to maximizing
+V L =
+Z
+x∈[lx,ux]
+Z
+y∈[ly,uy]
+αLx + βLy + γL,
+(7)
+while F L(x, y) ≥0 (∀(x, y) ∈[lx, ux] × [ly, uy]). For an optimal bounding plane, there must exist
+a point (x0, y0) ∈[lx, ux]×[ly, uy] such that F L(x0, y0) = 0 (otherwise we can validly increase γL
+to make V L larger). To ensure that F L(x, y) ≥0 within the concerned area, we need to ensure that
+the minimum value of F L(x, y) is non-negative. We show that we only need to check cases when
+(x, y) is any of (lx, ly), (lx, uy), (ux, ly), (ux, uy), i.e., points at the corner of the considered area.
+The partial derivatives of F L are:
+∂F L
+∂x
+= y −αL,
+∂F L
+∂y
+= x −βL.
+If there is (x1, y1) ∈(lx, ux) × (ly, uy) such that F L(x1, y1) ≤F(x, y) (∀(x, y) ∈[lx, ux] ×
+[ly, uy]), ∂F L
+∂x (x1, y1) =
+∂F L
+∂y (x1, y1) = 0 should hold true. Thereby ∂F L
+∂x (x, y), ∂F L
+∂y (x, y) <
+0 (∀(x, y) ∈[lx, x1) × [ly, y1)), and thus F L(lx, ly) < F L(x1, y1) and (x1, y1) cannot be the point
+with the minimum value of F L(x, y). On the other hand, if there is (x1, y1)(x1 = lx, y1 ∈(ly, uy)),
+i.e., on one border of the concerned area but not on any corner, ∂F L
+∂y (x1, y1) = 0 should hold true.
+Thereby, ∂F L
+∂y (x, y) = ∂F L
+∂y (x1, y) = 0 (∀(x, y), x = x1 = lx), and F L(x1, y1) = F L(x1, ly) =
+F L(lx, ly). This property holds true for the other three borders of the concerned area. Therefore,
+other points within the concerned area cannot have smaller function value F L(x, y), so we only
+16
+
+Published as a conference paper at ICLR 2020
+need to check the corners, and the constraints on F L(x, y) become
+
+
+
+
+
+
+
+
+
+F L(x0, y0)
+= 0
+F L(lx, ly)
+≥0
+F L(lx, uy)
+≥0
+F L(ux, ly)
+≥0
+F L(ux, uy)
+≥0
+,
+which is equivalent to
+
+
+
+
+
+
+
+
+
+γL = x0y0 −αLx0 −βLy0
+lxly −αL(lx −x0) −βL(ly −y0) −x0y0 ≥0
+lxuy −αL(lx −x0) −βL(uy −y0) −x0y0 ≥0
+uxly −αL(ux −x0) −βL(ly −y0) −x0y0 ≥0
+uxuy −αL(ux −x0) −βL(uy −y0) −x0y0 ≥0
+.
+(8)
+We substitute γL in Eq. (7) with Eq. (8), yielding
+V L = V0[(lx + ux −2x0)αL + (ly + uy −2y0)βL + 2x0y0],
+where V0 = (ux−lx)(uy−ly)
+2
+.
+We have shown that the minimum function value F L(x, y) within the concerned area cannot appear
+in (lx, ux) × (ly, uy), i.e., it can only appear at the border. When (x0, y0) is a point with a minimum
+function value F L(x0, y0) = 0, (x0, y0) can also only be chosen from the border of the concerned
+area. At least one of x0 = lx and x0 = ux holds true.
+If we take x0 = lx:
+V L
+1 = V0[(ux −lx)αL + (ly + uy −2y0)βL + 2lxy0].
+And from Eq. (8) we obtain
+αL ≤uxly −lxy0 −βL(ly −y0)
+ux −lx
+,
+αL ≤uxuy −lxy0 −βL(uy −y0)
+ux −lx
+,
+lx ≤βL ≤lx ⇔βL = lx.
+Then
+V L
+1 = V0[(ux −lx)αL + lx(ly + uy)],
+(ux −lx)αL ≤−lxy0 + min(uxly −βL(ly −y0), uxuy −βL(uy −y0))
+= −lxy0 + min(uxly −lx(ly −y0), uxuy −lx(uy −y0))
+= (ux −lx) min(ly, uy)
+= (ux −lx)ly.
+Therefore,
+αL ≤ly.
+To maximize V L
+1 , since now only αL is unknown in V L
+1 and the coefﬁcient of αL is V0(ux−lx) ≥0,
+we take αL = ly, and then
+V L
+1 = V0(uxly + lxuy)
+is a constant.
+For the other case if we take x0 = ux:
+V L
+2 = V0[(lx −ux)αL + (ly + uy −2y0)βL + 2uxy0],
+αL ≥lxly −uxy0 −βL(ly −y0)
+lx −ux
+,
+17
+
+Published as a conference paper at ICLR 2020
+αL ≥lxuy −uxy0 −βL(uy −y0)
+lx −ux
+,
+ux ≤βL ≤ux ⇔βL = ux,
+V L
+2 = V0[(lx −ux)αL + ux(ly + uy)],
+(lx −ux)αL ≤−uxy0 + min(lxly −βL(ly −y0), lxuy −βL(uy −y0))
+= min(lxly −uxly, lxuy −uxuy)
+= (lx −ux) max(ly, uy)
+= (lx −ux)uy.
+Therefore,
+αL ≥uy.
+We take αL = uy similarly as in the case when x0 = lx, and then
+V L
+2 = V0(lxuy + uxly).
+We notice that V L
+1
+= V L
+2 , so we can simply adopt the ﬁrst one. We also notice that V L
+1 , V L
+2 are
+independent of y0, so we may take any y0 within [ly, uy] such as y0 = ly. Thereby, we obtain the a
+group of optimal parameters of the lower bounding plane:
+
+
+
+αL
+= ly
+βL
+= lx
+γL
+= −lxly
+.
+C.2
+UPPER BOUND OF MULTIPLICATIONS
+We derive the upper bound similarly. We aim to minimize
+V U = V0[(lx + ux −2x0)αU + (ly + uy −2y0)βU + 2x0y0],
+where V0 = (ux−lx)(uy−ly)
+2
+.
+If we take x0 = lx:
+V U
+1 = V0[(ux −lx)αU + (ly + uy −2y0)βU + 2lxy0],
+αU ≥uxly −lxy0 −βU(ly −y0)
+ux −lx
+,
+αU ≥uxuy −lxy0 −βU(uy −y0)
+ux −lx
+,
+lx ≤βU ≤lx ⇔βU = lx.
+Then
+V U
+1 = V0[(ux −lx)αU + lx(ly + uy)],
+(ux −lx)αU ≥−lxy0 + max(uxly −βU(ly −y0), uxuy −βU(uy −y0))
+= max(uxly −lxly, uxuy −lxuy)
+= (ux −lx) max(ly, uy)
+= (ux −lx)uy.
+Therefore,
+αU ≥uy.
+To minimize V U
+1 , we take αU = uy, and then
+V U
+1 = V0(lxly + uxuy).
+18
+
+Published as a conference paper at ICLR 2020
+For the other case if we take x0 = ux:
+V U
+2 = V0[(lx −ux)αU + (ly + uy −2y0)βU + 2uxy0],
+αU ≤lxly −uxy0 −βU(ly −y0)
+lx −ux
+,
+αU ≤lxuy −uxy0 −βU(uy −y0)
+lx −ux
+,
+ux ≤βU ≤ux ⇔βU = ux.
+Therefore,
+V U
+2 = V0[(lx −ux)αU + ux(ly + uy)],
+(lx −ux)αU ≥−uxy0 + max(lxly −βU(ly −y0), lxuy −βU(uy −y0))
+= max(lxly −uxly, lxuy −uxuy)
+= (lx −ux) min(ly, uy)
+= (lx −ux)ly.
+Therefore,
+αU ≤ly.
+To minimize V U
+2 , we take αU = ly, and then
+V U
+2 = V0(lxly + uxuy).
+Since V U
+1
+= V U
+2 , we simply adopt the ﬁrst case. And V U
+1 , V U
+2 are independent of y0, so we may
+take any y0 within [ly, uy] such as y0 = ly. Thereby, we obtain a group of optimal parameters of the
+upper bounding plane:
+
+
+
+αU
+= uy
+βU
+= lx
+γU
+= −lxuy
+.
+C.3
+LINEAR BOUNDS OF DIVISIONS
+We have shown that closed-form linear bounds of multiplications can be derived. However, we
+ﬁnd that directly bounding z =
+x
+y is relatively more difﬁcult. If we try to derive a lower bound
+zL = αLx + βLy + γL for z = x
+y as shown in Appendix C.1, the difference function is
+F L(x, y) = x
+y −(αLx + βLy + γL).
+It is possible that a minimum function value of F L(x, y) for (x, y) within the concerned area appears
+at a point other than the corners. For example, for lx = 0.05, ux = 0.15, ly = 0.05, uy = 0.15, α =
+10, β =−20, γ =2, the minimum function value of F L(x, y) for (x, y) ∈[0.05, 0.15] × [0.05, 0.15]
+appears at (0.1, 0.1) which is not a corner of [0.05, 0.15] × [0.05, 0.15]. This makes it more difﬁcult
+to derive closed-form parameters such that the constraints on F L(x, y) are satisﬁed. Fortunately,
+we can bound z = x
+y indirectly by utilizing the bounds of multiplications and reciprocal functions.
+We bound z = x
+y by ﬁrst bounding a unary function y = 1
+y and then bounding the multiplication
+z = xy.
+D
+TIGHTNESS OF BOUNDS BY THE BACKWARD PROCESS AND FORWARD
+PROCESS
+We have discussed that combining the backward process with a forward process can reduce com-
+putational complexity, compared to the method with the backward process only. But we only use
+the forward process for self-attention layers and do not fully use the forward process for all sub-
+layers, because bounds by the forward process can be looser than those by the backward process.
+19
+
+Published as a conference paper at ICLR 2020
+We compare the tightness of bounds by the forward process and the backward process respec-
+tively. To illustrate the difference, for simplicity, we consider a m-layer feed-forward network
+Φ(0) = x, y(l) = W(l)Φ(l−1)(x) + b(l), Φ(l)(x) = σ(y(l)(x))(0 < l ≤m), where x is the
+input vector, W(l) and b(l) are the weight matrix and the bias vector for the l-th layer respectively,
+y(l)(x) is the pre-activation vector of the l-th layer, Φ(l)(x) is the vector of neurons in the l-th layer,
+and σ(·) is an activation function. Before taking global bounds, both the backward process and the
+forward process bound Φ(l)
+j (x) with linear functions of x. When taking global bounds as Eq. (3)
+and Eq. (4), only the norm of weight matrix is directly related to the ϵ in binary search for certiﬁed
+lower bounds. Therefore, we try to measure the tightness of the computed bounds using the differ-
+ence between weight matrices for lower bounds and upper bounds respectively. We show how it is
+computed for the forward process and the backward process respectively.
+D.1
+THE FORWARD PROCESS
+For the forward process, we bound each neuron Φ(l)
+j (x) with linear functions:
+Ω(l),L
+j,:
+x + Θ(l),L
+j
+≤Φ(l)
+j (x) ≤Ω(l),U
+j,:
+x + Θ(l),U
+j
+.
+To measure the tightness of the bounds, we are interested in Ω(l),L, Ω(l),U, and also Ω(l),U −Ω(l),L.
+Initially,
+Ω(0),L/U = I, Θ(0),L/U = 0, Ω(0),U −Ω(0),L = 0.
+We can forward propagate the bounds of Φ(l−1)(x) to y(l)(x):
+Ω(l),y,L
+j,:
+x + Θ(l),y,L
+j
+≤y(l)
+j (x) ≤Ω(l),y,U
+j,:
+x + Θ(l),y,U
+j
+,
+where
+Ω(l),y,L/U
+j,:
+=
+X
+W(l)
+j,i>0
+W(l)
+j,iΩ(l−1),L/U
+i,:
++
+X
+W(l)
+j,i<0
+W(l)
+j,iΩ(l−1),U/L
+i,:
+,
+Θ(l),y,L/U =
+X
+W(l)
+j,i>0
+W(l)
+j,iΘ(l−1),L/U
+i
++
+X
+W(l)
+j,i<0
+W(l)
+j,iΘ(l−1),U/L
+i
++ b(l).
+With the global bounds of y(l)(x) that can be obtained with Eq. (3) and Eq. (4), we bound the
+activation function:
+α(l),L
+j
+y(l)(x) + β(l),L
+j
+≤σ(y(l)
+j (x)) ≤α(l),U
+j
+y(l)(x) + β(l),U
+j
+.
+And then bounds can be propagated from Φ(l−1)(x) to Φ(l)(x):
+Ω(l),L/U
+j,:
+=
+(
+α(l),L/U
+j
+Ω(l),y,L/U
+j,:
+α(l),L/U
+j
+≥0
+α(l),L/U
+j
+Ω(l),y,U/L
+j,:
+α(l),L/U
+j
+< 0 ,
+Θ(l),L/U
+j
+=
+(
+α(l),L/U
+j
+Θ(l),y,L/U
+j
++ β(l),L/U
+j
+α(l),L/U
+j
+≥0
+α(l),L/U
+j
+Θ(l),y,U/L
+j
++ β(l),L/U
+j
+α(l),L/U
+j
+< 0 .
+Therefore,
+Ω(l),U
+j,:
+−Ω(l),L
+j,:
+= (α(l),U
+j
+−α(l),L
+j
+)|W(l)
+j |(Ω(l−1),U
+j,:
+−Ω(l−1),L
+j,:
+)
+(9)
+illustrates how the tightness of the bounds is changed from earlier layers to later layers.
+D.2
+THE BACKWARD PROCESS AND DISCUSSIONS
+For the backward process, we bound the neurons in the l-th layer with linear functions of neurons in
+a previous layer, the l′-th layer:
+Φ(l,l′),L = Λ(l,l′),L
+j,:
+Φ(l′)(x) + ∆(l,l′),L
+j
+≤Φ(l)(x) ≤Λ(l,l′),U
+j,:
+Φ(l′)(x) + ∆(l,l′),U
+j
+= Φ(l,l′),U.
+We have shown in Sec. 3.1 how such bounds can be propagated to l′ = 0, for the case when the
+input is sequential. For the nonsequential case we consider here, it can be regarded as a special
+case when the input length is 1. So we can adopt the method in Sec. 3.1 to propagate bounds
+20
+
+Published as a conference paper at ICLR 2020
+for the feed-forward network we consider here. We are interested in Λ(l,l′),L, Λ(l,l′),U and also
+Λ(l,l′),U −Λ(l,l′),L. Weight matrices of linear bounds before taking global bounds are Λ(l,0),L
+and Λ(l,0),U which are obtained by propagating the bounds starting from Λ(l,l),L = Λ(l,l),U = I.
+According to bound propagation described in Sec. 3.2,
+Λ(l,l′−1),U
+:,j
+−Λ(l,l′−1),L
+:,j
+= (α(l′),U
+j
+(Λ(l,l′),U
+:,j,+
+−Λ(l,l′),L
+:,j,−
+)−α(l′),L
+j
+(Λ(l,l′),L
+:,j,+
+−Λ(l,l′),U
+:,j,−
+))W(l′) (10)
+illustrates how the tightness bounds can be measured during the backward bound propagation until
+l′ = 0.
+There is a W(l′) in Eq. (10) instead of |W(l′)| in Eq. (9). The norm of (Ω(l),U
+j,:
+−Ω(l),L
+j,:
+) in Eq.
+(9) can quickly grow large as l increases during the forward propagation when ∥W(l)
+j ∥is greater
+than 1, while this generally holds true for neural networks to have ∥W(l)
+j ∥greater than 1 in feed-
+forward layers. While in Eq. (10), W(l′)
+j
+can have both positive and negative elements and tends to
+allow cancellations for different W(l′)
+j,i , and thus the norm of (Λ(l,l′−1),U
+:,j
+−Λ(l,l′−1),L
+:,j
+) tends to be
+smaller. Therefore, the bounds computed by the backward process tend to be tighter than those by
+the forward framework, which is consistent with our experiment results in Table 3.
+E
+IMPACT OF MODIFYING THE LAYER NORMALIZATION
+The original Transformers have a layer normalization after the embedding layer, and two layer
+normalization before and after the feed-forward part respectively in each Transformer layer. We
+modify the layer normalization, f(x) = w(x −µ)/σ + b, where x is d-dimensional a vector to
+be normalized, µ and σ are the mean and standard derivation of {xi} respectively, and w and b are
+gain and bias parameters respectively. σ =
+q
+(1/d) Pd
+i=1(xi −µ)2 + ϵs where ϵs is a smoothing
+constant. It involves (xi−µ)2 whose linear lower bound is loose and exactly 0 when the range of the
+xi −µ crosses 0. When the ℓp-norm of the perturbation is relatively larger, there can be many xi −µ
+with ranges crossing 0, which can cause the lower bound of σ to be small and thereby the upper
+bound of fi(x) to be large. This can make the certiﬁed bounds loose. To tackle this, we modify the
+layer normalization into f(x) = w(x−µ)+b by removing the standard derivation term. We use an
+experiment to study the impact of this modiﬁcation. We compare the clean accuracies and certiﬁed
+bounds of the models with modiﬁed layer normalization to models with standard layer normalization
+and with no layer normalization respectively. Table 5 presents the results. Certiﬁed lower bounds
+of models with no layer normalization or our modiﬁcation are signiﬁcantly tighter than those of
+corresponding models with the standard layer normalization. Meanwhile, the clean accuracies of
+the models with our modiﬁcation are comparable with those of the models with the standard layer
+normalization (slightly lower on Yelp and slightly higher on SST). This demonstrates that it appears
+to be worthwhile to modify the layer normalization in Transformers for easier veriﬁcation.
+21
+
+Published as a conference paper at ICLR 2020
+Dataset
+N
+LayerNorm
+Acc.
+ℓp
+Upper
+Lower
+Ours vs Upper
+Min
+Avg
+Min
+Avg
+Min
+Avg
+Yelp
+1
+Standard
+91.7
+ℓ1
+189.934
+199.265
+0.010
+0.022
+5.3E-5
+1.1E-4
+ℓ2
+15.125
+15.384
+0.008
+0.019
+5.5E-4
+1.3E-3
+ℓ∞
+2.001
+3.066
+0.002
+0.005
+8.7E-4
+1.7E-3
+None
+91.4
+ℓ1
+8.044
+12.948
+1.360
+1.684
+17%
+13%
+ℓ2
+0.580
+0.905
+0.363
+0.447
+63%
+49%
+ℓ∞
+0.086
+0.127
+0.033
+0.040
+38%
+32%
+Ours
+91.5
+ℓ1
+9.085
+13.917
+1.423
+1.809
+16%
+13%
+ℓ2
+0.695
+1.005
+0.384
+0.483
+55%
+48%
+ℓ∞
+0.117
+0.155
+0.034
+0.043
+29%
+27%
+2
+Standard
+92.0
+ℓ1
+190.476
+201.092
+0.002
+0.004
+1.2E-5
+1.8E-5
+ℓ2
+15.277
+15.507
+0.001
+0.002
+9.0E-5
+1.6E-4
+ℓ∞
+2.022
+2.901
+0.000
+0.000
+9.5E-5
+1.3E-4
+None
+91.5
+ℓ1
+8.112
+15.225
+0.512
+0.631
+6%
+4%
+ℓ2
+0.587
+1.042
+0.123
+0.154
+21%
+15%
+ℓ∞
+0.081
+0.140
+0.010
+0.013
+13%
+9%
+Ours
+91.5
+ℓ1
+10.228
+15.452
+0.389
+0.512
+4%
+3%
+ℓ2
+0.773
+1.103
+0.116
+0.149
+15%
+14%
+ℓ∞
+0.122
+0.161
+0.010
+0.013
+9%
+8%
+SST
+1
+Standard
+83.0
+ℓ1
+190.777
+194.961
+0.008
+0.015
+4.2E-5
+7.8E-5
+ℓ2
+15.549
+15.630
+0.006
+0.013
+4.1E-4
+8.2E-4
+ℓ∞
+2.241
+2.504
+0.001
+0.003
+5.2E-4
+1.2E-3
+None
+83.0
+ℓ1
+6.921
+8.417
+2.480
+2.659
+36%
+32%
+ℓ2
+0.527
+0.628
+0.411
+0.447
+78%
+71%
+ℓ∞
+0.089
+0.109
+0.032
+0.035
+36%
+32%
+Ours
+83.2
+ℓ1
+7.418
+8.849
+2.503
+2.689
+34%
+30%
+ℓ2
+0.560
+0.658
+0.418
+0.454
+75%
+69%
+ℓ∞
+0.091
+0.111
+0.033
+0.036
+36%
+32%
+2
+Standard
+82.5
+ℓ1
+191.742
+196.365
+0.002
+0.004
+9.6E-6
+1.9E-5
+ℓ2
+15.554
+15.649
+0.001
+0.003
+7.0E-5
+1.7E-4
+ℓ∞
+2.252
+2.513
+0.000
+0.000
+6.6E-5
+1.9E-4
+None
+83.5
+ℓ1
+6.742
+8.118
+1.821
+1.861
+27%
+23%
+ℓ2
+0.515
+0.610
+0.298
+0.306
+58%
+50%
+ℓ∞
+0.085
+0.103
+0.023
+0.024
+28%
+23%
+Ours
+83.5
+ℓ1
+6.781
+8.367
+1.919
+1.969
+28%
+24%
+ℓ2
+0.520
+0.628
+0.305
+0.315
+59%
+50%
+ℓ∞
+0.085
+0.105
+0.024
+0.024
+28%
+23%
+Table 5: Clean accuracies, upper bounds, certiﬁed lower bounds by our method of models with
+different layer normalization settings.
+22

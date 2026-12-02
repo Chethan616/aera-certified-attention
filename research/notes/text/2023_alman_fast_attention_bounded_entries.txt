@@ -1,0 +1,1165 @@
+arXiv:2302.13214v2  [cs.LG]  9 May 2023
+Fast Attention Requires Bounded Entries
+Josh Alman∗
+Zhao Song†
+Abstract
+In modern machine learning, inner product attention computation is a fundamental task
+for training large language models such as Transformer, GPT-1, BERT, GPT-2, GPT-3 and
+ChatGPT. Formally, in this problem, one is given as input three matrices Q, K, V ∈[−B, B]n×d,
+and the goal is to construct the matrix Att(Q, K, V ) := diag(A1n)−1AV ∈Rn×d, where A =
+exp(QK⊤/d) is the ‘attention matrix’, and exp is applied entry-wise. Straightforward methods
+for this problem explicitly compute the n × n attention matrix A, and hence require time Ω(n2)
+even when d = no(1) is small.
+In this paper, we investigate whether faster algorithms are possible by implicitly making
+use of the matrix A. We present two results, showing that there is a sharp transition at B =
+Θ(√log n).
+• If d = O(log n) and B = o(√log n), there is an n1+o(1) time algorithm to approximate
+Att(Q, K, V ) up to 1/poly(n) additive error.
+• If d = O(log n) and B = Θ(√log n), assuming the Strong Exponential Time Hypothesis
+from ﬁne-grained complexity theory, it is impossible to approximate Att(Q, K, V ) up to
+1/poly(n) additive error in truly subquadratic time n2−Ω(1).
+This gives a theoretical explanation for the phenomenon observed in practice that attention
+computation is much more eﬃcient when the input matrices have smaller entries.
+∗josh@cs.columbia.edu. Columbia University.
+†zsong@adobe.com. Adobe Research.
+
+1
+Introduction
+Large language models (LLMs) such as Transformer [VSP+17], BERT [DCLT18], GPT-3 [BMR+20],
+PaLM [CND+22], and OPT [ZRG+22] can process natural language more eﬀectively than smaller
+models or traditional algorithms. This means that they can understand and generate more complex
+and nuanced language, which can be useful for a variety of tasks such as language translation, ques-
+tion answering, and sentiment analysis. LLMs can also be adapted to multiple purposes without
+needing to be retained from scratch. Their power is particularly exempliﬁed by the recent success
+of ChatGPT, a chat software by OpenAI built on top of GPT-3 [cha22].
+The key technical backbone of LLMs is the attention matrix [VSP+17, RNS+18, DCLT18,
+RWC+19, BMR+20]. An attention matrix is a square matrix whose rows and columns correspond
+to words or “tokens”, and whose entries correspond to the correlations between these tokens in
+natural text. The attention matrix is then used to calculate the importance of each input token
+in a sequence when producing an output. In an attention mechanism, each input token is given a
+weight or score, which reﬂects its importance or relevance to the current output being generated.
+These scores are calculated based on a comparison between the current output state and the input
+states, using a similarity function.
+More formally, the attention matrix is deﬁned as follows. Let Q ∈Rn×d be the matrix of query
+tokens, and K ∈Rn×d be the matrix of key tokens. (We focus here on the case when d = no(1),
+so d ≪n.) The attention matrix is an n × n matrix A where the rows and columns correspond to
+the input tokens in the sequence. Each entry in the matrix represents the attention weight or score
+between a particular input token (query token Q) and a particular output token (key token K).
+The diagonal entries of the matrix represent self-attention scores, which measure the importance
+of each token with respect to itself.
+The major bottleneck to speeding up LLM operations (in the case of modeling long sequences
+with large n) is the time to perform attention matrix computations [VSP+17, RNS+18, DCLT18,
+RWC+19, BMR+20, WLK+20, KKL20].
+These computations ask us to multiply the attention
+matrix A with another value token matrix V ∈Rn×d.
+We formally deﬁne Attention computation as follows. Throughout this paper, we write exp to
+denote the entry-wise exponential for matrices.
+Deﬁnition 1.1 (Exact Attention Computation EAttC(n, d)). Given three matrices Q, K, V ∈Rn×d,
+output the n × d matrix Att(Q, K, V ) deﬁned by
+Att(Q, K, V ) := D−1AV
+where A ∈Rn×n and diagonal matrix D ∈Rn×n are deﬁned as
+A := exp(QK⊤/d),
+and
+D := diag(A1n).
+The straightforward algorithm for this problem computes the matrix A and then performs the
+multiplications D−1AV , in time n2+o(1). Since A is an n×n matrix with n2 entries, it is impossible
+to improve on this much while explicitly computing the matrix A.
+However, the input to the
+problem is not A, but rather the three matrices Q, K, V which each have only n1+o(1) entries. An
+algorithm which only implicitly makes use of A, without explicitly computing all its entries, could
+hope to run in almost linear time!
+In this paper, we investigate the possibility of accelerating attention computations in this way.
+The two main questions we address are:
+• Q1. When can we perform attention computations in almost linear time n1+o(1)?
+1
+
+• Q2. When can we prove that subquadratic-time algorithms for attention computations are
+impossible?
+In most LLMs, it suﬃces to approximately perform attention computations throughout the in-
+ference process as long as there are reasonable precision guarantees [CGRS19, KKL20, WLK+20,
+DKOD20, KVPF20, CDW+21, CDL+22, LWD+23]. We therefore focus here on approximate at-
+tention computation, which can potentially be performed even faster than exact computation.
+Mathematically, we deﬁne the approximate version of EAttC as follows.
+Deﬁnition 1.2 (Approximate Attention Computation AAttC(n, d, B, ǫa)). Let ǫa > 0 and B > 0 be
+parameters. Given three matrices Q, K, V ∈Rn×d, with the guarantees that ∥Q∥∞≤B, ∥K∥∞≤B,
+and ∥V ∥∞≤B, output a matrix T ∈Rn×d which is approximately equal to D−1AV , meaning,
+∥T −D−1AV ∥∞≤ǫa.
+Here, for a matrix M ∈Rn×n, we write ∥M∥∞:= maxi,j |Mi,j|.
+Again, the straightforward algorithm for this problem runs in time O(n2d) ≤n2+o(1), but the
+input size is only O(nd) ≤n1+o(1). Our goal is to investigate when faster algorithms are possible
+in terms of the parameters d, B, and ǫa.
+1.1
+Our Results
+We focus on the natural setting where d = O(log n) (the setting where we model long sequences)
+and ǫa = 1/ poly(n) (low enough error so that attention computations over an entire network can
+be combined). Our main results show that whether or not there is a fast algorithm for AAttC
+critically depends on B, the magnitudes of the entries in the input matrices.
+We ﬁrst show a lower bound, that when B ≥Ω(√log n), it is impossible to design a truly
+subquadratic-time algorithm. Our lower bound makes use of the Strong Exponential Time Hy-
+pothesis (SETH) [IP01], a popular conjecture [Wil18] from the area of ﬁne-grained complexity
+regarding the time required to solve k-SAT. (See Section 4 below where we discuss SETH in more
+detail.)
+Theorem 1.3 (Lower bound, informal version of Theorem 4.6). Assuming SETH, for every q > 0,
+there are constants C, Ca, Cb > 0 such that: there is no O(n2−q) time algorithm for the problem
+AAttC(n, d = C log n, B = Cb
+√log n, ǫa = n−Ca).
+Our second complementary result is a new algorithm, showing that when B < o(√log n), the
+problem can be solved very eﬃciently, in almost linear time.
+Theorem 1.4 (Upper bound, informal version of Theorem 3.8). There is an algorithm (Algo-
+rithm 1) that solves AAttC(n, d = O(log n), B = o(√log n), ǫa = 1/ poly(n)) in time n1+o(1).
+Our Theorems 1.3 and 1.4 show that the attention computation problem AAttC exhibits a
+very tight transition at B = Θ(√log n) from almost linear time to trivial quadratic time. When
+B < o(√log n) is smaller, the problem can be solved in almost linear time n1+o(1) in the input
+size, using our algorithm for Theorem 1.4. When B ≥Ω(√log n) is greater, our algorithm from
+Theorem 1.4 no longer applies, and furthermore our lower bound from Theorem 1.3 shows that it is
+impossible to solve the problem in truly subquadratic time, no matter what algorithmic techniques
+one uses (assuming SETH).
+It has been observed in LLM implementations in practice that computations are much faster
+when one assumes that the matrix entries are bounded or can be well-approximated using a small
+2
+
+number of bits (see, e.g., [ZBIW19, Section 2] and [KVPF20, Section 3.2.1]). Our work can be
+viewed as giving a theoretical explanation for this phenomenon, and helping to explain why tech-
+niques like quantization [ZBIW19] and low-degree polynomial approximation [KVPF20] have been
+so eﬀective in practice.
+Related Work.
+A recent work by Zandieh, Han, Daliri, and Karbasi [ZHDK23] was the ﬁrst to give an algo-
+rithm with provable guarantees for attention approximation. Their algorithm makes use of locality
+sensitive hashing (LSH) techniques [CKNS20] which, as we will discuss next, is quite diﬀerent from
+our algorithm for Theorem 1.4 which uses the polynomial method [ACSS20, AA22].
+In the case when d = o(log2 n), they achieve a running time of roughly O(n1.17 · d/ǫ2
+r), where
+ǫr is a relative error parameter (which is similar, though not exactly the same, as our ǫa from
+Deﬁnition 1.2).
+In particular, their algorithm applies for larger d than ours (we require d =
+O(log n)), but we achieve almost linear time n1+o(1) (whereas their running time is bounded below
+by Ω(n1.17)), and our algorithm can handle any polynomial error ǫa = 1/ poly(n) (whereas they
+require ǫr ≥1/no(1) to not increase the running time by a polynomial factor).
+It is natural to wonder whether further improvements are possible by combining our techniques
+with those of [ZHDK23]. However, our lower bound of Theorem 1.3 shows that our algorithm of
+Theorem 1.4 is already essentially tight and cannot be substantially improved.
+Another recent work by Keles, Wijewardena, and Hedge [KWH23] was the ﬁrst to prove a lower
+bound for attention computation assuming SETH. They prove, among other results, that AAttC
+cannot be solved in truly subquadratic time in the case when d = ω(log n). Our Theorem 1.3
+improves their result to also hold for d = Θ(log n), and to show how the complexity changes with
+the magnitude of entries B (which is not studied by [KWH23]). As we discuss more shortly, both
+our lower bound proof and [KWH23] use the high-level technique of [BIS17], although our more
+ﬁne-grained analysis of the parameters d, B requires a more intricate analysis and the use of other
+techniques from ﬁne-grained complexity related to approximate nearest neighbor search [Rub18]
+and the polynomial method [AA22].
+1.2
+Technique Overview
+Our high-level approach is to make use of similarities between attention computation and other
+computational problems related to Kernel Density Estimation (KDE). Such a relationship was
+investigated by recent work [TBY+19, ZHDK23].
+In particular, [ZHDK23] was inspired to ap-
+ply LSH techniques to attention computation because of the prevalence of LSH in KDE algo-
+rithms [CS17, BCIS18, CS19, CKNS20].
+The main conceptual idea behind our results is that
+diﬀerent techniques from the KDE literature, other than LSH, can be modiﬁed to apply in this
+setting and yield tight algoriths and lower bounds.
+To design our algorithm for Theorem 1.3, we instead build oﬀof a diﬀerent line of work on KDE
+which makes use of the ‘polynomial method in algorithm design’. Suppose M ∈Rn×n is a matrix,
+f : R →R is a function, and let f(M) denote the matrix one gets by applying f entry-wise to
+M. The polynomial method is a technique for ﬁnding low-rank approximations of f(M). It shows
+that if M has low rank, and if f can be approximated by a low-degree polynomial, then the matrix
+f(M) is very close to a low-rank matrix whose low-rank decomposition can be computed eﬃciently.
+To use this to solve AAttC, we make use of a recent result which bounds the degree required to
+approximate the exponential function by a polynomial [AA22] in order to ﬁnd a low-rank approxi-
+mation of the attention matrix A. Prior work [ACSS20, ACM+20, AA22] applied these polynomials
+in a similar way to solve the Gaussian KDE problem; our main observation is that by an appropriate
+rescaling, this approach can be modiﬁed to apply to AAttC as well.
+3
+
+The proof of our lower bound Theorem 1.3 builds oﬀof another line of work on the ﬁne-grained
+complexity of KDE problems [BIS17, ACSS20, AA22]. The main idea is to give a ﬁne-grained
+reduction from the well-studied problem of Approximate Nearest Neighbor search ANN. In ANN,
+one is given as input n vectors of dimension d, and an error parameter ǫ > 0, and the goal is to
+ﬁnd a pair of vectors whose distance is at most (1 + ǫ) times the minimum distance between any
+pair of the vectors. The straightforward algorithm for ANN runs in quadratic time, and it is known
+that it is impossible to solve ANN in truly subquadratic time assuming SETH [Rub18].
+In order to prove our lower bound, we show that AAttC can be used to solve ANN. The key
+idea is that, if the matrices Q and K from AAttC are formed by concatenating the input vectors
+to the ANN problem, then the nearest neighbor vectors correspond to the largest entries of the
+attention matrix A. It is not immediately clear that AAttC can be used to detect large entries
+of A, since the output is rescaled by the matrix D−1, but we show that this can be overcome
+with some modiﬁcations to the input vectors which approximately balance the rows of A. Prior
+work [BIS17, ACSS20, AA22] used a very similar approach to give lower bounds for KDE problems,
+although KDE doesn’t involve any rescaling factors.
+Roadmap.
+In Section 2, we introduce relevant notation and tools from prior work. In Section 3, we present
+and analyze our attention algorithm. In Section 4, we prove our ﬁne-grained attention lower bound.
+In Section 5, we provide a conclusion for this paper.
+2
+Preliminaries
+We work in the standard real-RAM model and assume arithmetic operations on real numbers can
+be performed in constant time in our algorithms.
+We use Tmat(a, b, c) to denote the time to multiply an a × b matrix with another b × c matrix.
+In fact, we will only make use of the straightforward, practical bound Tmat(a, b, c) ≤O(abc). In
+principle, fast theoretical matrix multiplication algorithms could be used instead to improve this
+bound and speed up our algorithms here (in exchange for making them less practical). That said,
+because of our parameter settings1, we will see that faster matrix multiplication could only improve
+low-order terms in our running times.
+For any positive integer, we use [n] to denote set {1, 2, · · · , n}.
+For a matrix M, we write ∥M∥∞to denote its ℓ∞norm, i.e., ∥M∥∞:= maxi,j |Mi,j|. For a
+matrix M, we use M⊤to denote its transpose.
+We use 1n to denote a length-n vector whose entries are all 1s. We use 0n to denote a length-n
+vector whose entries are all 0s.
+For any matrix A ∈Rn×n, we use exp(A) ∈Rn×n to denote the matrix where exp(A)i,j =
+exp(Ai,j). In other words, all the exp() operators in this paper are applied entry-wise to matrices.
+In particular, we will not use matrix exponentials in this paper.
+For a vector x ∈Rn, we use ∥x∥0 to denote its number of non-zero entries, we use ∥x∥1 to
+denote its ℓ1 norm, i.e., ∥x∥1 := Pn
+i=1 |xi|, and we use ∥x∥2 to denote its ℓ2 norm, i.e., ∥x∥2 :=
+(Pn
+i=1 |xi|2)1/2. For a vector x, we use x⊤to denote its transpose.
+1We will make use of Tmat(n, no(1), no(1)), which can be solved straightforwardly in time n1+o(1), and which cannot
+be solved much faster since it has input size n1+o(1).
+4
+
+2.1
+Additive Error for Polynomial Approximation
+Our algorithm for attention computation will critically make use of a polynomial approximation
+for the exponential function. In particular, we use the following tight construction from previous
+work [AA22].
+Lemma 2.1 ([AA22]). Let B > 1 and let ǫ ∈(0, 0.1). There is a polynomial P : R →R of degree
+g := Θ
+
+max
+n
+log(1/ǫ)
+log(log(1/ǫ)/B), B
+o
+such that for all x ∈[0, B], we have
+|P(x) −exp(x)| < ǫ.
+Moreover, P can be computed eﬃciently: its coeﬃcients are rational numbers with poly(g)-bit
+integer numerators and denominators which can be computed in poly(g) time.
+2.2
+From Additive Error to Relative Error
+We note that in our setting, Lemma 2.1 can be used to give a relative error approximation as well:
+Corollary 2.2. Let B > 1 and let ǫ ∈(0, 0.1).
+There is a polynomial P : R →R of degree
+g := Θ(max{
+log(1/ǫ)
+log(log(1/ǫ)/B), B}) such that for all x ∈[−B, B], we have
+|P(x) −exp(x)| < ǫ · exp(x).
+Proof. By Lemma 2.1, there is a polynomial Q : R →R of degree g = Θ({
+log(1/ǫ)
+log(log(1/ǫ)/B), B}) such
+that, for all y ∈[0, 2B] we have |Q(y) −exp(y)| ≤ǫ.
+Our desired polynomial is the rescaled
+P(x) := Q(x + B)/ exp(B). Indeed, for any x ∈[−B, B], we have exp(x) ≥exp(−B), and so
+|P(x) −exp(x)| = |Q(x + B)/ exp(B) −exp(x)|
+= |Q(x + B) −exp(x + B)|/ exp(B)
+≤ǫ/ exp(B)
+≤ǫ · exp(x),
+as desired.
+3
+Attention Algorithm
+In this section, we show how to use polynomial approximations for the exponential function in order
+to approximately perform attention computations. In Section 3.1, we deﬁne the type of low-rank
+matrix approximation which we will use. In Section 3.2, we show how polynomial approximations
+can give rise to such low-rank matrix approximations. In Section 3.3, we bound the entries of the
+matrix QK⊤∈Rn×n (before converting it to the attention matrix) to conﬁrm that our polynomial
+approximation applies. In Section 3.4, we state our main technique for approximating the attention
+matrix. In Section 3.5, we show how to control the error propagation from A to the rescaling matrix
+D. In Section 3.6, we further explain how to control the error propagation from D and A to the
+resulting attention matrix.
+Finally, in Section 3.7, we conclude our general algorithm, and in
+Section 3.8, we appropriately select the parameters to achieve almost linear time.
+5
+
+3.1
+Matrix Low-Rank Approximation
+Deﬁnition 3.1. Let r ≥1 denote a positive integer. Let ǫ ∈(0, 0.1) denote an accuracy parameter.
+Given a matrix A ∈Rn×n
+≥0 , we say eA ∈Rn×n
+≥0
+is an (ǫ, r)-approximation of A if
+• eA = U1 · U ⊤
+2 for some matrices U1, U2 ∈Rn×r (i.e., eA has rank at most r), and
+• | eAi,j −Ai,j| ≤ǫ · Ai,j for all (i, j) ∈[n]2.
+3.2
+From Low Degree Polynomials to Low Rank Matrices
+Lemma 3.2. Let M = XY ⊤∈Rn×n denote a matrix with X, Y ∈Rn×d. Let P(x) denote a
+degree-g polynomial, and deﬁne r =
+ 2(g+d)
+2g
+
+.
+There is an algorithm that runs in O(nrg) time and, given as input the matrix X, Y , constructs
+matrices U1, U2 ∈Rn×r such that P(M) = U1U ⊤
+2 . (Here, P(M) denotes the entry-wise application
+of P to M.)
+Proof. Let P(x) denote the degree-g polynomial. Expand it in terms of its coeﬃcients as
+P(x) =
+d
+X
+i=0
+ci · xi.
+Consider the function K : Rd × Rd →R deﬁned by, for u, v ∈Rd,
+K(u, v) := P(⟨u, v⟩).
+K is a degree-2g polynomial in the 2d entries u1, · · · ud, v1, · · · , vd of the vectors u, v. Deﬁne the set
+V of its variables,
+V := {u1, · · · , ud, v1, · · · , vd}.
+Let F denote the set of functions
+F :=
+(
+f : V →{0, 1, 2, · · · , 2g} |
+X
+v∈V
+f(v) ≤2g
+)
+.
+We can count that
+|F| =
+2d + 2g
+2g
+
+.
+Hence, there are coeﬃcients ct ∈R for each t ∈F such that
+K(u, v) =
+X
+t∈F
+ct ·
+Y
+v∈V
+vt(v).
+Deﬁne
+Vu := {u1, · · · , ud}
+and
+Vv = V \Vu.
+6
+
+We deﬁne φu : Rd →R|F| by, for any t ∈F,
+φu(u1, · · · , ud)t = ct ·
+Y
+vi∈Vu
+ut(ui)
+i
+.
+Similarly, we deﬁne φv : Rd →R|F| by, for any t ∈F,
+φv(v1, · · · , vd)t =
+Y
+vi∈Vv
+vt(ui)
+i
+.
+Thus, we have
+K(u, v) = ⟨φu(u), φv(v)⟩.
+For i ∈[n], let Xi ∈Rd denote the i-th row of X, and let Yi ∈Rd denote the i-th row of Y .
+Our algorithm can thus construct
+• the matrix U1 ∈Rn×|F| whose i-th row is the vector φu(xi) for i ∈[n], and
+• the matrix U2 ∈Rn×|F| whose i-th row is the vectors φv(yi) for i ∈[n].
+Each entry of these matrices can be constructed by multiplying together at most g variables, so
+these n × r matrices can be constructed in time O(nrg) as desired.
+3.3
+Matrix QK⊤Has Bounded Entries
+Lemma 3.3 (Bounded entry). Suppose B ≥1 and matrices Q, K ∈Rn×d have ∥Q∥∞≤B and
+∥K∥∞≤B. Then, we have
+∥QK⊤/d∥∞≤B2.
+Proof. For each (i, j) ∈[n] × [n], we have
+|(QK⊤)i,j| = |
+d
+X
+l=1
+Qi,lKj,l|
+≤d · ∥Q∥∞· ∥K∥∞
+≤d · B2,
+as desired.
+3.4
+Key Lemma
+Our key lemma shows that, even though the attention matrix A may have full rank, it has a
+low-rank approximation that is easy to compute:
+Lemma 3.4. Suppose Q, K ∈Rn×d, with ∥Q∥∞≤B, and ∥K∥∞≤B. Let A := exp(QK⊤/d) ∈
+Rn×n. For accuracy parameter ǫ ∈(0, 1), there is a positive integer g bounded above by
+g = O
+
+max
+n
+log(1/ǫ)
+log(log(1/ǫ)/B), B2o
+,
+7
+
+and a positive integer r bounded above by
+r ≤
+2(g + d)
+2g
+
+such that: There is a matrix eA ∈Rn×n that is an (ǫ, r)-approximation (Deﬁnition 3.1) of A ∈Rn×n.
+Furthermore, the matrices U1 and U2 deﬁning eA can be computed in O(n · r) time.
+Proof. Let M := QK⊤/d. From Lemma 3.3, we know that ∥M∥∞≤B2. Thus, applying Corol-
+lary 2.2 (with bound B2 on its entries), there is a degree-g polynomial P such that the matrix
+eA = P(M) is an (ǫ, r)-approximation to A (See the deﬁnition of (ǫ, r)-approximation in Deﬁni-
+tion 3.1.) We can then compute U1, U2 using Lemma 3.2, which gives the bound
+r ≤
+2(g + d)
+2g
+
+.
+This completes the proof.
+3.5
+From A to D
+Lemma 3.5. Let A ∈Rn×n be any matrix whose entires are all positive and ǫA ∈(0, 0.1) be any
+parameter. Let eA ∈Rn×n be any matrix such that, for all (i, j) ∈[n] × [n], we have
+| eAi,j −Ai,j| ≤ǫA · Ai,j.
+Deﬁne the matrices D, eD ∈Rn×n by D = diag(A1n) and eD = diag( eA1n). Then, for all i ∈[n] we
+have
+| eDi,i −Di,i| ≤ǫA · Di,i.
+Proof. We calculate that
+| eDi,i −Di,i| = |
+n
+X
+j=1
+eAi,j −
+X
+j=1
+Ai,j|
+≤
+n
+X
+j=1
+| eAi,j −Ai,j|
+≤
+n
+X
+j=1
+ǫAAi,j
+= ǫA · Di.
+This completes the proof.
+3.6
+From A and D to Attention Matrix
+Lemma 3.6. Let ǫA, ǫD ∈(0, 0.1) and B > 1 be parameters, and let V ∈Rn×d denote a matrix
+with ∥V ∥∞≤B. Let A ∈Rn×n be any matrix whose entires are all positive, and let eA ∈Rn×n be
+a matrix such that, for all (i, j) ∈[n] × [n] we have
+| eAi,j −Ai,j| ≤ǫA · Ai,j.
+8
+
+Let D, eD ∈Rn×n be any diagonal matrices with positive entries on their diagonals, with the property
+that, for all i ∈[n], we have
+| eDi,i −Di,i| ≤ǫD · Di,i.
+Then, we have
+∥eD−1 eAV −D−1AV ∥∞≤(ǫA + ǫD) · B.
+Proof. We have
+∥eD−1 eAV −D−1AV ∥∞≤∥eD−1 eAV −D−1 eAV ∥∞+ ∥D−1 eAV −D−1AV ∥∞.
+(1)
+We now bound each of these two terms separately.
+First, for each (i, j) ∈[n] × [d],
+|( eD−1 eAV −D−1 eAV )i,j| = |
+n
+X
+l=1
+( eD−1
+i,i −D−1
+i,i ) · eAi,l · Vl,j|
+≤
+n
+X
+l=1
+|( eD−1
+i,i −D−1
+i,i ) · eAi,l| · ∥V ∥∞
+=
+n
+X
+l=1
+|Di,i −eDi,i
+Di,i eDi,i
+eAi,l| · ∥V ∥∞
+≤ǫD ·
+D
+X
+l=1
+| eD−1
+i
+eAi,l| · ∥V ∥∞
+= ǫD · |
+D
+X
+l=1
+eD−1
+i
+eAi,l| · ∥V ∥∞
+= ǫD · ∥V ∥∞
+≤ǫD · B
+(2)
+where the second step follows from the triangle inequality, the forth step follows from |(Di,i −
+eDi,i)/Di,i| ≤ǫD, the ﬁfth step follows from eD−1
+i
+> 0 and eAi,l > 0, and the last step follows from
+our assumption on V .
+Second, for each (i, j) ∈[n] × [d],
+|(D−1 eAV −D−1AV )i,j| = |
+n
+X
+l=1
+D−1
+i,i ( eAi,l −Ai,l) · Vl,j|
+≤
+n
+X
+l=1
+|D−1
+i,i | · |( eAi,l −Ai,l)| · ∥V ∥∞
+=
+n
+X
+l=1
+D−1
+i,i · |( eAi,l −Ai,l)| · ∥V ∥∞
+≤
+n
+X
+l=1
+D−1
+i,i · ǫAAi,l · B
+= ǫA · B,
+(3)
+where the second step follows from triangle inequality, the third step follows from D−1
+i,i > 0, the
+forth step follows from | eAi,l −Ai,l| ≤ǫA · Ai,l and the last step follows from deﬁnition of Di,i.
+The result follows by combining Eq. (1), and two inequalities (Eq. (2) and Eq. (3)).
+9
+
+3.7
+Main Upper Bound
+Theorem 3.7. For positive integers n, d and real parameters ǫ > 0 and B > 1, there are pos-
+itive integers g = Θ(max{
+log(1/ǫ)
+log(log(1/ǫ)/B), B2}) and r =
+ 2(g+d)
+2d
+
+such that: There is an algorithm
+(Algorithm 1) that runs in O(Tmat(n, r, d) + nrg) time to solve AAttC(n, d, B, ǫ) (Deﬁnition 1.2).
+Proof. The running time of each step is shown in Algorithm 1; its running time follows from
+Lemma 3.4. Its correctness follows from Lemma 3.5 and Lemma 3.6.
+Algorithm 1 Our Algorithm
+1: procedure PolyAttention(Q ∈Rn×d, K ∈Rn×d, V ∈Rn×d, n, d, B, ǫ)
+⊲Theorem 1.4
+2:
+⊲ǫ is the accuracy output
+3:
+⊲∥Q∥∞, ∥K∥∞, ∥V ∥∞≤B
+4:
+g ←O(max{
+log(1/ǫ)
+log(log(1/ǫ)/B), B2})
+5:
+r ←
+ 2(g+d)
+2d
+
+6:
+Construct U1, U2 ∈Rn×r via Lemma 3.4
+⊲O(nrg) time
+7:
+ew ←U1 · (U ⊤
+2 1n)
+⊲O(nr) time
+8:
+eD−1 = diag( ew−1)
+⊲O(n) time
+9:
+Compute U ⊤
+2 V ∈Rr×d
+⊲Takes Tmat(r, n, d) time
+10:
+Compute U1 · (U ⊤
+2 V )
+⊲Tmat(n, r, d) time
+11:
+T ←eD−1 · (U1 · (U ⊤
+2 V ))
+⊲O(nd) time
+12:
+return T
+⊲T ∈Rn×d
+13: end procedure
+3.8
+Proof of Theorem 1.4
+Theorem 3.8 (Upper bound, formal statement of Theorem 1.4). AAttC(n, d = O(log n), B =
+o(√log n), ǫa = 1/ poly(n)) can be solved in time Tmat(n, no(1), d) = n1+o(1).
+Proof. If we select the parameters
+B = o(
+p
+log n),
+ǫ = 1/ poly(n),
+d = O(log n)
+in Theorem 3.7, then we see that
+g = O(max{
+log(1/ǫ)
+log(log(1/ǫ)/B), B2})
+= O(max{
+log(n)
+log(log(n)/B), B2})
+= O(max{
+log n
+log log n, o(log n)})
+= o(log n),
+where the second step follows from ǫ = 1/ poly(n) and the third step follows from B = o(√log n).
+Since g = o(log n), let us write g = (log n)/f for some f = ω(1). We thus have that
+r =
+2(d + g)
+2g
+
+≤
+e(d + g)
+g
+2g
+≤2O(g log((log n)/g)) ≤2O(log n log(f)/f) < 2o(log n) < no(1).
+10
+
+The second step follows from the generic bound
+ a
+b
+
+≤(ea/b)b for 1 ≤b ≤a, and the third step
+uses that d = O(log n).
+Since d, r, g are all bounded by no(1), our ﬁnal running time is n1+o(1) as desired.
+4
+Hardness
+In this section, we prove our ﬁne-grained lower bound for attention computation. In Section 4.1,
+we state the Strong Exponential Time Hypothesis (SETH), the main hardness assumption we will
+use. In Section 4.2, we deﬁne the approximate nearest neighbor search problem, and its known
+hardness assuming SETH. Finally, in Section 4.3, we give a reduction from approximate nearest
+neighbor search to attention computation, which implies our hardness result.
+4.1
+Fine-Grained Hypotheses
+The Strong Exponential Time Hypothesis (SETH) was introduced by Impagliazzo and Paturi [IP01]
+over 20 years ago. It is a strengthening of the P̸ = NP conjecture, which asserts that our current
+best SAT algorithms are roughly optimal:
+Hypothesis 4.1 (Strong Exponential Time Hypothesis (SETH)). For every ǫ > 0 there is a positive
+integer k ≥3 such that k-SAT on formulas with n variables cannot be solved in O(2(1−ǫ)n) time,
+even by a randomized algorithm.
+SETH is a popular conjecture which has been used to prove ﬁne-grained lower bounds for a wide
+variety algorithmic problems. See, for instance, the survey [Wil18].
+4.2
+Nearest Neighbor Search
+We will make use of a known relationship between SETH and approximate nearest neighbor search.
+Deﬁnition 4.2 (Approximate Hamming Nearest Neighbor Search (ANN)). For a parameter ǫ > 0,
+in the (1 + ǫ)-Approximate Hamming Nearest Neighbor Search problem for n vectors of dimension
+d, we are given as input two sets A, B ⊂{0, 1}d with |A| = |B| = n, and our goal is to ﬁnd an
+a∗∈A and b∗∈B satisfying ∥a∗−b∗∥0 ≤(1 + ǫ) · mina∈A,b∈B ∥a −b∥0.
+(This is sometimes called the ‘bichromatic’ ANN problem, and a monochromatic version has also
+been studied; see, for instance, [SM19].) Rubinstein [Rub18] showed that for certain parameters,
+it is impossible to substantially improve on the straightforward quadratic-time algorithm for ANN
+assuming SETH:
+Lemma 4.3 ([Rub18]). Assuming SETH, for every q > 0, there are ǫ ∈(0, 1) and C > 0 such that
+(1 + ǫ)-Approximate Hamming Nearest Neighbor Search in dimension d = C log n requires Ω(n2−q)
+time.
+Remark 4.4. We may assume that 4.3 holds even in the special case where each input vector from
+A and B has half its entries equal to 0 and half equal to 1. Indeed, for any vector a ∈{0, 1}d, we
+can construct a new vector ea ∈{0, 1}2d given by ea =
+
+a⊤
+a⊤⊤. Here a ∈{0, 1}d is the binary
+complement of vector a, i.e., ai = 1−ai for all i ∈[d]. Thus, ∥ea∥0 = d. We can similarly construct
+a new vector eb ∈{0, 1}2d for each b ∈B. After this transformation, for any a ∈A and b ∈B,
+we have ∥ea −eb∥0 = 2 · ∥a −b∥0, so it suﬃces to ﬁnd an approximate nearest neighbor among these
+transformed vectors.
+11
+
+For convenience in our the analysis, we deﬁne a gap version of approximate nearest neighbor
+search problem Gap−ANN(n, d, t, ǫ).
+Deﬁnition 4.5 (Gap approximate nearest neighbor search (Gap−ANN(n, d, t, ǫ))). Let n, d denote
+two positive integers. Let t > 0 denote a threshold parameter. Let ǫ denote a accuracy parameter.
+Given two sets of points A = {a1, · · · , an} ⊂{0, 1}d and B = {b1, · · · , an} ⊂{0, 1}d: For each
+i ∈[n], we need to distinguish the following two cases
+• Case 1. There exists a j ∈[n] such that ∥ai −bj∥0 < t.
+• Case 2. For all j ∈[n] we have ∥ai −bj∥2
+2 ≥(1 + ǫ) · t.
+An algorithm for Gap−ANN(n, d, t, ǫ) can be called log(nd) times to binary search for the answer
+to ANN, so Lemma 4.3 holds as well for Gap−ANN(n, d, t, ǫ).
+4.3
+Hardness Result
+In the remainder of this section, we prove our lower bound for attention computation:
+Theorem 4.6 (Main Result, formal version of Theorem 1.3). Assuming SETH, for every suﬃciently
+small q > 0, there are constants C > 0 and Cα > 0 and Cβ > 1 such that Approximate Attention
+Computation AAttC (Deﬁnition 1.2) for parameters (n, d = C log n, B = Cβ
+√log n, ǫa = n−Cα)
+requires Ω(n2−q) time.
+Proof. This follows from combining Lemma 4.3 (hardness for approximation nearest neighbor
+search) and Lemma 4.7 (a reduction from approximate nearest neighbor search to approximate
+attention computation) which we prove below.
+Lemma 4.7. For any constant Cγ ∈(0, 0.1): For every ǫ > 0 and C > 0, there exist constants
+Ca > 0 and Cb > 0 and such that, if AAttC (Deﬁnition 1.2) for parameters (2n, d = 2C log n, B =
+Cb
+√log n, ǫa = n−Ca) can be solved in time T, then Gap−ANN(n, d = C log n, t, ǫ) (Deﬁnition 4.5)
+can be solved in time O(T + n2−Cγ).
+Proof. We give an algorithm with the stated running time for Gap−ANN(n, d = C log n, t, ǫ). Let
+c > 0 be a parameter we will choose later (it will be a function of C and Cγ). Our algorithm
+will proceed to one of two cases depending on the value of t. If t < c log n, then we will use one
+algorithm which runs in time O(n2−Cγ). Otherwise, if t ≥c log n, we will use another algorithm
+which runs in time O(T).
+Case 1: t < c log n.
+Let a1, · · · , an, b1, · · · , bn ∈{0, 1}d be the input vectors to Gap−ANN, and let t ∈[0, d] denote
+the target distance. Recall that d = C log n.
+In this t < c log n case, we will simply brute-force for the answer in the following way: We
+ﬁrst store the vectors b1, · · · , bn in a lookup table, then for each i ∈[n], we iterate over all vectors
+b′ ∈{0, 1}d which have Hamming distance at most t from ai and check whether b′ is in the lookup
+table. This determines whether there is a b ∈B at distance at most t from ai, as desired.
+For each i ∈[n], we need to iterate over
+ d
+t
+
+choices for the vector b′, so the total running time
+will be O(n ·
+ d
+t
+
+). By standard bounds on binomial coeﬃcients, we know that
+n ·
+d
+t
+
+≤n ·
+C log n
+c log n
+
+≤n1+f(C,c)
+12
+
+for some function f : R>0 × R>0 →R>0 with the property that, for any ﬁxed C > 0, we have
+lim
+c→0 f(C, c) = 0.
+We can thus pick a suﬃciently small constant c > 0, depending only on Cγ and C such that
+f(C, c) < 1 −Cγ and this entire brute-force takes O(n2−Cγ) time.
+Case 2: t ≥c log n.
+Let a1, · · · , an, b1, · · · , bn ∈{0, 1}d denote the input of Gap−ANN(n, d, t, ǫ) (Deﬁnition 4.5), and
+recall from Remark 4.4 that we may assume each has half its entries 0 and half its entries 1. We
+will explain how to construct an Attention matrix using this instance.
+Let C0 ≥c be such that
+t := C0 log n.
+(4)
+Let β > 0 and ed ≥d denote parameters we will choose later (see Eq. (9) and Eq. (6), respec-
+tively). Deﬁne τ > 0 by
+τ := exp(β).
+(5)
+Intuitively, our goal in picking these parameters is that τ will be an upper bound on entries of the
+attention matrix, i.e., we will have:
+τ ≥
+max
+i∈[n],j∈[n]exp(β⟨ai, bj⟩/ed).
+We will make use of an algorithm for the AAttC(en, ed, B, ǫa) problem, for the following parame-
+ters:
+en := 2n,
+ed := 2d,
+(6)
+B := Cb
+p
+log n,
+where
+Cb :=
+p
+40C/(C0ǫ),
+(7)
+ǫa := n−Ca,
+where
+Ca := 2 + C2
+b (1 + C0/C).
+(8)
+Furthermore, set
+β := B2.
+(9)
+We deﬁne Q ∈Ren× ed and K ∈Ren× ed as
+Q :=
+p
+β ·
+
+
+a⊤
+1
+1⊤
+d
+a⊤
+2
+1⊤
+d
+...
+...
+a⊤
+n
+1⊤
+d
+0⊤
+n
+1⊤
+d
+0⊤
+n
+1⊤
+d
+...
+...
+0⊤
+n
+1⊤
+d
+
+
+and
+K :=
+p
+β ·
+
+
+b⊤
+1
+0
+b⊤
+2...
+...
+b⊤
+n
+0
+0⊤
+n
+1⊤
+d
+0⊤
+n
+1⊤
+d
+...
+...
+0⊤
+n
+1⊤
+d
+
+
+.
+13
+
+Since each entry of Q and K is either √β or 0, it follows that
+∥Q∥∞≤
+p
+β = B
+∥K∥∞≤
+p
+β = B
+∥QK⊤/ed∥∞≤β · ed
+ed
+= β = B2.
+Using the above construction of Q ∈Ren× ed and K ∈Ren× ed, we note that
+A := exp(QK⊤/ed) ∈Ren×en
+is given by
+A =
+
+
+exp(β⟨a1, b1⟩/ed)
+exp(β⟨a1, b2⟩/ed)
+· · ·
+exp(β⟨a1, bn⟩/ed)
+τ
+τ
+· · ·
+τ
+exp(β⟨a2, b1⟩/ed)
+exp(β⟨a2, b2⟩/ed)
+· · ·
+exp(β⟨a2, bn⟩/ed)
+τ
+τ
+· · ·
+τ
+...
+...
+...
+...
+...
+...
+...
+...
+exp(β⟨an, b1⟩/ed)
+exp(β⟨an, b2⟩/ed)
+· · ·
+exp(β⟨an, bn⟩/ed)
+τ
+τ
+· · ·
+τ
+0
+0
+· · ·
+0
+τ
+τ
+· · ·
+τ
+0
+0
+· · ·
+0
+τ
+τ
+· · ·
+τ
+...
+...
+...
+...
+...
+...
+...
+...
+0
+0
+· · ·
+0
+τ
+τ
+· · ·
+τ
+
+
+.
+(Note that we do not explicitly compute all the entries of A in our algorithm; we will make use of
+it only through calling our algorithm for the Attention problem.)
+For each (i, j) ∈[n] × [n], we know that
+Ai,j = exp(β⟨ai, bj⟩/ed)
+≤exp(β∥ai∥∞· ∥bj∥∞· d/ed)
+≤exp(β)
+= τ
+(10)
+where the ﬁrst step follows from deﬁnition of A ∈Ren×en, the second step follows from ⟨ai, bj⟩≤
+∥ai∥∞· ∥bj∥∞d, the third step follows from d < ed (see Eq. (6)), and the last step follows from
+deﬁnition of τ (see Eq. (5)).
+On the other hand, we know that that for each (i, j) ∈[n] × [n],
+Ai,j ≥0
+(11)
+since it is an exponential of an entry of QK⊤/ed.
+Using Eq. (10) and Eq. (11), combined with our expression for A, it thus follows that
+nτ ≤(A1en)i ≤2nτ,
+∀i ∈[en].
+Since Di,i = (A1en)i, thus we know that
+nτ ≤Di,i ≤2nτ,
+∀i ∈[en].
+14
+
+Choose the vector v ∈Ren deﬁned as
+v =
+1n
+0n
+
+.
+We deﬁne et as
+et := 1
+3 exp(0.25β(1 −t/d))/(2nτ).
+(12)
+We can show that et ≥ǫa as follows:
+et = 1
+6n exp(0.25β(1 −t/d) −β)
+= 1
+6n exp(−0.75β −0.25βt/d)
+= 1
+6n exp(−0.75β −0.25βC0/C)
+= 1
+6 exp(−0.75β −0.25βC0/C −log n)
+= 1
+6 exp(−0.75C2
+b log n −0.25C2
+b (C0/C) log n −log n)
+≥n−Ca
+= ǫa,
+where the second step follows from simple algebra, the third step follows from t = C0 log n (Eq. (4))
+and d = C log n (assumption in Lemma statement), the second step follows from choice of β
+(Eq. (7)), and the sixth step follows from choice of Ca (Eq. (8)), and the last step follows from
+Eq. (8).
+Since et ≥ǫa, if we run an algorithm for Approximation Attention Computation (Deﬁnition 1.2)
+AAttC(en, ed, B, ǫa), where we pick V to be a matrix with one row v and the rest 0, we can output a
+vector u ∈Ren such that, for all i ∈[en],
+|ui −(D−1Av)i| < et.
+Note that using Remark 4.4, we have
+∥ai∥2
+2/d = 0.5,
+∀i ∈[n],
+∥bj∥2
+2/d = 0.5,
+∀j ∈[n].
+Therefore, for any (i, j) ∈[n] × [n],
+1
+d⟨ai, bj⟩= 1
+2d(∥ai∥2
+2 + ∥bj∥2
+2 −∥ai −bj∥2
+2)
+= 1
+2d(0.5d + 0.5d −∥ai −bj∥2
+2)
+= 0.5 −0.5∥ai −bj∥2
+2/d,
+where the second step follows from ∥ai∥2
+2 = ∥bj∥2
+2 = d/2, and the last step follows from simple
+algebra.
+Recall that our goal is to determine, for each i ∈[n], whether there is a j ∈[n] such that
+∥ai −bj∥2
+2 ≤t, or whether ∥ai −bj∥2
+2 ≥(1 + ǫa)t for all j ∈[n]. We will show next that we can
+distinguish these two cases by seeing whether ui is greater than or less than the value et0 := 2et.
+15
+
+Case 2a.
+If there exists an (i, j) ∈[n] × [n] such that ∥ai −bj∥2
+2 ≤t, then
+β⟨ai, bj⟩/ed = 0.5 · β⟨ai, bj⟩/d
+≥0.25 · β(1 −t/d),
+where the ﬁrst step follows from 2d = ed (see Eq. (6)).
+This means that
+ui ≥exp(0.25β(1 −t/d))/(2nτ) −et
+= 3et −et
+= 2et
+= et0,
+where the second step follows from the deﬁnition of et (see Eq. (12)), and the last step follows from
+the deﬁnition of et0.
+Case 2b.
+If for all (i, j) ∈[n] × [n], we have ∥ai −bj∥2
+2 > t(1 + ǫ), this implies
+β⟨ai, bj⟩/d ≤0.25β · (1 −t(1 + ǫ)/d).
+Then, for all i ∈[n],
+ui < (n · exp(0.25β(1 −(1 + ǫ)t/d)))/(nτ) + et
+= exp(0.25β(1 −t/d))/(2nτ) · (n/ exp(0.25βǫt/d)) + et
+= 3et · (n/ exp(0.25βǫt/d)) + et
+≤3et · 1
+4 + et
+= 2et
+= et0,
+where the third step follows from deﬁnition of et (see Eq. (12)), the forth step follows from the
+calculation in Eq. (13) below, and the last step follows from et = et0/2.
+Finally, b our choice of β and t, we can see that
+exp(0.25βǫt/d) = exp((0.25βǫC0 log n)/d)
+= exp(0.25βǫC0/C)
+= exp(10 log n)
+> 4n,
+(13)
+where the ﬁrst step follows t = C0 log n (Eq. (4)), the second step follows from d = C log n, and
+the third step follows from β = B2 (Eq. (9)) and the choice of B (Eq. (7)).
+5
+Conclusion
+In this work, we showed that how quickly one can perform attention computation depends critically
+on the magnitude, B, of the entries of the input matrices. Our main idea was to make use of
+similarities between attention computation and KDE, and to show how many known techniques
+for KDE can also be used in this setting. Since KDE is a very well-studied problem, it would be
+exciting to see what other techniquues can be applied to attention computation as well.
+16
+
+Acknowledgments
+The authors would like to thank Beidi Chen for helpful discussions related
+to LLMs, and Feyza Duman, Chinmay Hegde, and Piotr Indyk for helpful comments on an earlier
+draft.
+References
+[AA22] Amol Aggarwal and Josh Alman. Optimal-degree polynomial approximations for ex-
+ponentials and gaussian kernel density estimation. In 37th Computational Complexity
+Conference (CCC 2022). Schloss Dagstuhl-Leibniz-Zentrum f¨ur Informatik, 2022.
+[ACM+20] Josh Alman, Timothy Chu, Gary Miller, Shyam Narayanan, Mark Sellke, and Zhao
+Song. Metric transforms and low rank matrices via representation theory of the real
+hyperrectangle. arXiv preprint arXiv:2011.11503, 2020.
+[ACSS20] Josh Alman, Timothy Chu, Aaron Schild, and Zhao Song. Algorithms and hardness
+for linear algebra on geometric graphs.
+In 2020 IEEE 61st Annual Symposium on
+Foundations of Computer Science (FOCS), pages 541–552. IEEE, 2020.
+[BCIS18] Arturs Backurs, Moses Charikar, Piotr Indyk, and Paris Siminelakis. Eﬃcient density
+evaluation for smooth kernels. In 2018 IEEE 59th Annual Symposium on Foundations
+of Computer Science (FOCS), pages 615–626. IEEE, 2018.
+[BIS17] Arturs Backurs, Piotr Indyk, and Ludwig Schmidt. On the ﬁne-grained complexity of
+empirical risk minimization: Kernel methods and neural networks. Advances in Neural
+Information Processing Systems, 30, 2017.
+[BMR+20] Tom Brown, Benjamin Mann, Nick Ryder, Melanie Subbiah, Jared D Kaplan, Prafulla
+Dhariwal, Arvind Neelakantan, Pranav Shyam, Girish Sastry, Amanda Askell, et al.
+Language models are few-shot learners.
+Advances in neural information processing
+systems (NeurIPS), 33:1877–1901, 2020.
+[CDL+22] Beidi Chen, Tri Dao, Kaizhao Liang, Jiaming Yang, Zhao Song, Atri Rudra, and
+Christopher Re. Pixelated butterﬂy: Simple and eﬃcient sparse training for neural
+network models.
+In International Conference on Learning Representations (ICLR),
+2022.
+[CDW+21] Beidi Chen, Tri Dao, Eric Winsor, Zhao Song, Atri Rudra, and Christopher R´e. Scat-
+terbrain: Unifying sparse and low-rank attention.
+Advances in Neural Information
+Processing Systems (NeurIPS), 34:17413–17426, 2021.
+[CGRS19] Rewon Child, Scott Gray, Alec Radford, and Ilya Sutskever. Generating long sequences
+with sparse transformers. arXiv preprint arXiv:1904.10509, 2019.
+[cha22] Chatgpt:
+Optimizing
+language
+models
+for
+dialogue.
+In
+OpenAI
+Blog.
+https://openai.com/blog/chatgpt/, Nov 2022.
+[CKNS20] Moses Charikar, Michael Kapralov, Navid Nouri, and Paris Siminelakis. Kernel density
+estimation through density constrained near neighbor search. In 2020 IEEE 61st Annual
+Symposium on Foundations of Computer Science (FOCS), pages 172–183. IEEE, 2020.
+17
+
+[CND+22] Aakanksha Chowdhery, Sharan Narang, Jacob Devlin, Maarten Bosma, Gaurav
+Mishra, Adam Roberts, Paul Barham, Hyung Won Chung, Charles Sutton, Sebas-
+tian Gehrmann, et al. Palm: Scaling language modeling with pathways. arXiv preprint
+arXiv:2204.02311, 2022.
+[CS17] Moses Charikar and Paris Siminelakis. Hashing-based-estimators for kernel density in
+high dimensions. In 2017 IEEE 58th Annual Symposium on Foundations of Computer
+Science (FOCS), pages 1032–1043. IEEE, 2017.
+[CS19] Moses Charikar and Paris Siminelakis. Multi-resolution hashing for fast pairwise sum-
+mations. In 2019 IEEE 60th Annual Symposium on Foundations of Computer Science
+(FOCS), pages 769–792. IEEE, 2019.
+[DCLT18] Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova.
+Bert: Pre-
+training of deep bidirectional transformers for language understanding. arXiv preprint
+arXiv:1810.04805, 2018.
+[DKOD20] Giannis Daras, Nikita Kitaev, Augustus Odena, and Alexandros G Dimakis. Smyrf-
+eﬃcient attention using asymmetric clustering. Advances in Neural Information Pro-
+cessing Systems (NeurIPS), 33:6476–6489, 2020.
+[IP01] Russell Impagliazzo and Ramamohan Paturi. On the complexity of k-sat. Journal of
+Computer and System Sciences, 62(2):367–375, 2001.
+[KKL20] Nikita Kitaev, Lukasz Kaiser, and Anselm Levskaya. Reformer: The eﬃcient trans-
+former. arXiv preprint arXiv:2001.04451, 2020.
+[KVPF20] Angelos Katharopoulos, Apoorv Vyas, Nikolaos Pappas, and Fran¸cois Fleuret. Trans-
+formers are rnns: Fast autoregressive transformers with linear attention. In Interna-
+tional Conference on Machine Learning (ICLR), pages 5156–5165. PMLR, 2020.
+[KWH23] Feyza Duman Keles, Pruthuvi Mahesakya Wijewardena, and Chinmay Hegde. On the
+computational complexity of self-attention. In International Conference on Algorithmic
+Learning Theory, pages 597–619. PMLR, 2023.
+[LWD+23] Zichang Liu, Jue Wang, Tri Dao, Tianyi Zhou, Binhuang Yuan, Zhao Song, Anshumali
+Shrivastava, Yuandong Tian Ce Zhang, Christopher Re, and Beidi Chen. Deja vu:
+Contextual sparsity for eﬃcient llms at inference time. In ICML, 2023.
+[RNS+18] Alec Radford, Karthik Narasimhan, Tim Salimans, Ilya Sutskever, et al. Improving
+language understanding by generative pre-training. 2018.
+[Rub18] Aviad Rubinstein. Hardness of approximate nearest neighbor search. In Proceedings
+of the 50th annual ACM SIGACT symposium on theory of computing (STOC), pages
+1260–1268, 2018.
+[RWC+19] Alec Radford, Jeﬀrey Wu, Rewon Child, David Luan, Dario Amodei, Ilya Sutskever,
+et al. Language models are unsupervised multitask learners. OpenAI blog, 1(8):9, 2019.
+[SM19] Karthik C. S. and Pasin Manurangsi. On closest pair in euclidean metric: Monochro-
+matic is as hard as bichromatic. 10th Innovations in Theoretical Computer Science
+(ITCS), 2019.
+18
+
+[TBY+19] Yao-Hung Hubert Tsai, Shaojie Bai, Makoto Yamada, Louis-Philippe Morency, and
+Ruslan Salakhutdinov. Transformer dissection: An uniﬁed understanding for trans-
+former’s attention via the lens of kernel. In Proceedings of the 2019 Conference on
+Empirical Methods in Natural Language Processing and the 9th International Joint Con-
+ference on Natural Language Processing (EMNLP-IJCNLP), pages 4344–4353, 2019.
+[VSP+17] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N
+Gomez, Lukasz Kaiser, and Illia Polosukhin. Attention is all you need. Advances in
+neural information processing systems (NeurIPS), 30, 2017.
+[Wil18] Virginia Vassilevska Williams. On some ﬁne-grained questions in algorithms and com-
+plexity. In Proceedings of the international congress of mathematicians: Rio de janeiro
+2018, pages 3447–3487. World Scientiﬁc, 2018.
+[WLK+20] Sinong Wang, Belinda Z Li, Madian Khabsa, Han Fang, and Hao Ma.
+Linformer:
+Self-attention with linear complexity. arXiv preprint arXiv:2006.04768, 2020.
+[ZBIW19] Oﬁr Zafrir, Guy Boudoukh, Peter Izsak, and Moshe Wasserblat. Q8bert: Quantized
+8bit bert. In 2019 Fifth Workshop on Energy Eﬃcient Machine Learning and Cognitive
+Computing-NeurIPS Edition (EMC2-NIPS), pages 36–39. IEEE, 2019.
+[ZHDK23] Amir Zandieh, Insu Han, Majid Daliri, and Amin Karbasi. Kdeformer: Accelerating
+transformers via kernel density estimation. arXiv preprint arXiv:2302.02451, 2023.
+[ZRG+22] Susan Zhang, Stephen Roller, Naman Goyal, Mikel Artetxe, Moya Chen, Shuohui Chen,
+Christopher Dewan, Mona Diab, Xian Li, Xi Victoria Lin, et al. Opt: Open pre-trained
+transformer language models. arXiv preprint arXiv:2205.01068, 2022.
+19

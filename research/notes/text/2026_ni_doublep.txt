@@ -1,0 +1,1769 @@
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+Wentao Ni 1 Kangqi Zhang 2 Zhongming Yu 1 Oren Nelson 1 Mingu Lee 3 Hong Cai 3 Fatih Porikli 3
+Jongryool Kim 4 Zhijian Liu 1 5 Jishen Zhao 1
+Abstract
+As long-context inference becomes central to
+large language models (LLMs), attention over
+growing key-value caches emerges as a dominant
+decoding bottleneck, motivating sparse attention
+for scalable inference. Fixed-budget top-k sparse
+attention cannot adapt to heterogeneous attention
+distributions across heads and layers, whereas
+top-p sparse attention directly preserves atten-
+tion mass and provides stronger accuracy guar-
+antees. Existing top-p methods, however, fail to
+jointly optimize top-p accuracy, selection over-
+head, and sparse attention cost, which limits their
+overall efficiency. We present Double-P, a hierar-
+chical sparse attention framework that optimizes
+all three stages. Double-P first performs coarse-
+grained top-p estimation at the cluster level using
+size-weighted centroids, then adaptively refines
+computation through a second top-p stage that
+allocates token-level attention only when needed.
+Across long-context benchmarks, Double-P con-
+sistently achieves near-zero accuracy drop, re-
+ducing attention computation overhead by up to
+1.8× and delivers up to 1.3× end-to-end decoding
+speedup over state-of-the-art fixed-budget sparse
+attention methods.
+1. Introduction
+Recent large language models (LLMs) support increas-
+ingly long context inference, enabling applications such
+as retrieval-augmented generation (Fan et al., 2024; Jin
+et al., 2024), document understanding (Appalaraju et al.,
+2021; Luo et al., 2024), and long-horizon reasoning over
+tens or even hundreds of thousands of tokens (Grattafiori
+1Department of Computer Science and Engineering, University
+of California San Diego, La Jolla, United States 2Department
+of Electrical Engineering and Computer Science, University of
+Michigan, Ann Arbor, United States 3Qualcomm AI Research, San
+Diego, United States 4SK hynix America, San Jose, United States
+5NVIDIA, Santa Clara, United States. Correspondence to: Jishen
+Zhao <jzhao@ucsd.edu>.
+Preprint. February 6, 2026.
+Better
+Low Accuracy
+Low Latency
+High Accuracy
+High Latency
+Figure 1. Average accuracy and decode latency of different sparse
+attention methods tested on Ruler (Hsieh et al., 2024) 32k context
+length. Double-P dominates existing approaches, forming a Pareto
+frontier that demonstrates superior efficiency–accuracy balance.
+et al., 2024; Yang et al., 2025b; Team et al., 2023). While
+extended context improves modeling capacity, it also in-
+troduces substantial computational and memory overhead
+during autoregressive decoding due to attention mechanism.
+In practice, the attention computation dominates the bottle-
+neck in long-context inference, calling for more efficient
+attention mechanisms.
+Sparse attention addresses this bottleneck by restricting at-
+tention computation to a subset of tokens that are estimated
+to be most relevant to the current query. Most existing meth-
+ods (Tang et al., 2024b; Liu et al., 2024; Zhang et al., 2025a;
+Liu et al., 2025b; Chen et al., 2025) adopt a top-k formula-
+tion, where a fixed number of tokens are selected under a
+predefined budget.
+While simple, fixed-budget designs assume that a single
+budget suffices across heads, layers, and decoding steps. In
+practice, attention distributions vary substantially, leading
+to severe budget imbalance: a budget that is adequate for
+some heads may be overly conservative for others while
+remaining insufficient for more diffuse cases. Figure 2a
+shows that the token budget required to maintain a fixed
+attention mass varies significantly across decoding steps.
+Figure 2b further shows that enforcing any fixed budget,
+even the expected mean budget (k = 256), results in non-
+trivial violations of the target mass (p = 0.95) across layers.
+These results indicate that no single fixed budget can reli-
+1
+arXiv:2602.05191v1  [cs.LG]  5 Feb 2026
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+(a) Adaptive vs. fixed token budgets. The black curve shows the
+adaptive token budget required to maintain an attention mass of
+p = 0.95 at each decoding step (averaged over heads and layers),
+while horizontal lines denote fixed k budgets that fail to adapt to
+step-wise variations in attention distribution.
+(b) Violation rates across sparse attention budgets (NIAH 8K).
+We report the fraction of attention heads violating the target mass
+(p = 0.95) during decoding. Adaptive top-p incurs zero violations,
+while fixed-k strategies fail frequently. The expected mean budget
+k = 256 even violates the constraint in over 20% of heads, indicat-
+ing that no single fixed budget reliably satisfies top-p requirements.
+Figure 2. Limitations of fixed token budgets for sparse attention.
+Table 1. Comparison of Top-p accuracy and cost across methods.
+Method
+Top-p
+Sparse Attention
+Accuracy
+Cost
+Cost
+Token Top-p
+Medium
+High
+Low
+Cluster
+×
+×
+Medium
+Double-P (Ours)
+High
+Low
+Low
+ably satisfy top-p constraints, motivating adaptive budget
+allocation and highlighting the inherent limitations of top-k
+sparse attention.
+Top-p sparse attention addresses this issue by constraining
+preserved attention mass rather than token count, retaining
+the minimal set of tokens whose cumulative attention ex-
+ceeds a target threshold. As shown in Figure 2, top-p adapts
+the compute budget and achieves near-zero violations. In
+practice, top-p sparse attention comprises two stages: (1)
+top-p estimation to identify tokens preserving a target at-
+tention mass, and (2) sparse attention computation over the
+selected subset. Efficient deployment therefore requires
+jointly optimizing estimation accuracy, selection overhead,
+and sparse attention cost. (Table 1).
+Prior work shows that efficiently supporting top-p sparse
+attention is challenging. Token-level approaches (Lin et al.,
+2025) rely on fixed token budgets for top-p estimation,
+which cannot reliably recover a target attention mass due
+to variability across heads and layers, forcing conservative
+budget choices. Moreover, token-level estimation incurs
+high selection overhead that scales linearly with context
+length, limiting end-to-end efficiency even with aggressive
+pruning.
+In contrast, cluster-based sparse attention methods (Chen
+et al., 2025) reduce sparse attention cost by operating on
+cluster-level representations, but both cluster selection and
+sparse attention computation still rely on fixed budgets, ef-
+fectively reverting to top-k behavior. Consequently, these
+methods lack explicit control over preserved attention mass
+and cannot provide top-p accuracy guarantees.
+To address these challenges, we propose Double-P, a hierar-
+chical top-p sparse attention framework that reduces both
+top-p estimation and sparse attention cost while preserving
+attention mass guarantees. Double-P first performs cluster-
+level Top-p attention score estimation using size-weighted
+centroids, and then applies a second-stage adaptive token
+budget allocation to adaptively determine which clusters
+require exact token-level attention. Sparse attention is com-
+puted by combining exact attention over high-impact tokens
+with centroid-based approximations for the remainder. We
+further introduce GPU efficient kernels that minimize top-p
+selection overhead and maximize data locality for sparse
+attention computation. Extensive evaluation shows that
+Double-P achieves up to 2.27× self-attention speedup and
+1.26× end-to-end decoding speedup, forming a superior ac-
+curacy–efficiency Pareto frontier over existing token-level
+and cluster-based methods (Figure 1).
+2. Background
+2.1. LLM and Attention Mechanism
+Large Language Models (LLMs) are built upon the Trans-
+former architecture (Yang et al., 2025a; Liu et al., 2025a;
+Grattafiori et al., 2024; Team et al., 2023), where the core
+computational primitive is the Scaled Dot-Product Attention
+(Vaswani et al., 2017). In autoregressive inference, genera-
+tion proceeds in two stages: a prefill stage, which processes
+the input prompt in parallel to construct the key–value (KV)
+cache, and a decoding stage, where tokens are generated
+sequentially using the cached representations (Kwon et al.,
+2023). During decoding stage, each output token is gen-
+erated by attending over all previously seen tokens stored
+in the key–value (KV) cache (Kwon et al., 2023). Given
+a query token vector q ∈Rd at a decoding step and the
+cached key and value matrices K, V ∈RN×d, where d is
+the head dimension and N is the current context length, the
+2
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+attention output o is computed as:
+o = Softmax
+qK⊤
+√
+d
+
+V =
+N
+X
+i=1
+Aivi
+(1)
+where Ai represents the attention weight for the i-th token.
+In the context of long-context inference, N (the sequence
+length) can reach hundreds of thousands. Since the compu-
+tational complexity and memory bandwidth requirements
+scale quadratically with N, the full attention mechanism
+becomes the primary latency bottleneck.
+2.2. Sparse Attention
+To reduce the overhead of full attention, sparse attention
+methods approximate the output by identifying and attend-
+ing only to the most critical subset of tokens, i.e., those with
+high attention weights Ai.
+Static Selection and Permanent Eviction. Static selection
+methods (Li et al., 2024) rely on predefined sparse atten-
+tion structures, whereas permanent eviction methods (Xiao
+et al., 2023; Zhang et al., 2023) reduce attention cost by
+permanently removing tokens deemed unimportant during
+long-context processing.
+Retrieval-Based Methods. Retrieval-based sparse attention
+methods aim to identify a subset of relevant tokens before
+computing exact attention. Existing approaches adopt dif-
+ferent retrieval granularities, including page-level retrieval
+using coarse token statistics (Tang et al., 2024b; Xiao et al.,
+2024; Yang et al., 2025c), cluster-level retrieval via centroid-
+based similarity estimation (Liu et al., 2025b; Chen et al.,
+2025; Zhu et al., 2025; Liu et al., 2025d), and token-level
+approximate nearest neighbor search using structures such
+as product quantization, locality-sensitive hashing, or graph-
+based indices (Liu et al., 2024; Zhang et al., 2025a; Chen
+et al., 2024). While these methods significantly reduce
+attention cost, their retrieval quality is often sensitive to
+approximation error and fixed selection budgets.
+Prefill Acceleration. Prefill acceleration methods (Jiang
+et al., 2024; Gao et al., 2024; Zhang et al., 2025b; Xu et al.,
+2025; Jones et al., 2026) focus on reducing the cost of
+prompt processing by exploiting sparsity in attention com-
+putation.
+Trainable Sparse Attention. Several works (Yuan et al.,
+2025; Lu et al., 2025; Liu et al., 2025a) explore trainable
+sparse attention by learning content-based routing or token
+selection mechanisms.
+Top-P Sparse Attention. Recent work (Lin et al., 2025)
+extends sparse attention from fixed top-k to probability-
+based top-p selection, adaptively retaining tokens whose
+cumulative attention mass exceeds a target threshold.
+2.3. Other Inference Optimizations
+Layer-wise and head-wise budget allocation. These meth-
+ods (Feng et al., 2024; Tang et al., 2024a; Xiao et al., 2024)
+allocate KV cache budgets unevenly across layers or atten-
+tion heads based on their estimated importance, reducing
+memory and computation while preserving model quality.
+Quantization. Prior work (Frantar et al., 2022; Lin et al.,
+2024; Tseng et al., 2024; Van Baalen et al., 2024; Liu et al.,
+2025c) investigates low-precision quantization for large lan-
+guage models to reduce memory footprint and inference
+cost. In addition to weight quantization, recent methods
+(Hooper et al., 2024; Yue et al., 2024; Kang et al., 2024)
+further compress the KV cache using reduced precision,
+achieving substantial memory savings with minimal accu-
+racy degradation.
+Linear Attention. Linear attention methods (Katharopou-
+los et al., 2020; Gu & Dao, 2024) replace softmax attention
+with kernelized or state-space formulations to achieve linear-
+time sequence processing and eliminate explicit KV cache
+storage.
+3. Motivation
+Top-p sparse attention offers an appealing alternative to
+fixed-budget top-k methods by directly constraining pre-
+served attention mass and providing explicit accuracy guar-
+antees. However, realizing these benefits efficiently in prac-
+tice remains challenging.
+To overcome the limitations of fixed top-k budget algo-
+rithms, recent work such as Twilight (Lin et al., 2025) intro-
+duces probability-based top-p sparse attention, which adap-
+tively retains a variable number of tokens whose cumulative
+attention mass exceeds a target threshold p. Since exact top-
+p selection requires computing and sorting attention scores
+over all tokens, Twilight adopts a select-then-prune pipeline
+that relies on approximate token-level attention estimation
+to identify a candidate set, applies top-p pruning on the
+estimated scores, and computes exact attention only on the
+retained tokens.
+However, token-level top-p methods reveal two fundamental
+limitations. First, top-p estimation is typically performed
+under a fixed token budget, which cannot reliably recover a
+target attention mass due to substantial variation in attention
+distributions across heads, layers, and decoding steps.
+Figure 3 provides empirical evidence that fixed-budget
+token-level top-p estimation is fundamentally unreliable.
+Each point represents a LongBench sample, plotting the
+recovered attention mass against the token budget normal-
+ized by context length. Under the commonly recommended
+fixed budget (e.g., 8192 tokens for Quest), 91.9% of samples
+fail to reach the target attention mass p = 0.95. Moreover,
+3
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Budget / Length Ratio
+0.70
+0.75
+0.80
+0.85
+0.90
+0.95
+1.00
+Score Sum
+0.95 threshold
+Fail rate:
+91.9%
+Figure 3. Failure of fixed-budget token-level Top-P estimation.
+Each point shows the recovered attention mass and its budget ratio
+for an individual LongBench sample. Under the recommended
+fixed budget, 91.9% of samples fail to recover sufficient attention
+mass.
+the figure shows substantial variability across samples: the
+same budget can yield near-complete attention recovery in
+some cases while severely underestimating attention mass
+in others. This reflects highly non-uniform attention distri-
+butions across inputs and demonstrates that no single fixed
+token budget can reliably satisfy top-p constraints. Conse-
+quently, token-level top-p methods must adopt conservative,
+over-provisioned budgets to avoid failure, which directly
+hurts their efficiency advantages.
+Second, because estimation operates at the token level, the
+cost of top-p selection scales linearly with the number of
+tokens considered. Figure 4 shows that attention score es-
+timation via SpGEMV and subsequent top-p selection to-
+gether account for a large fraction of the total decoding
+time. This overhead persists regardless of how aggressively
+tokens are pruned afterward, since both stages operate at
+the token level and scale linearly with context length. As
+a result, even though Twilight reduces the cost of the final
+sparse attention computation, the high estimation overhead
+fundamentally limits end-to-end speedups. This observation
+motivates reducing the cost of top-p estimation itself, rather
+than relying solely on pruning after selection.
+On the other hand, cluster-based sparse attention methods
+(Chen et al., 2025) reduce sparse attention cost by operating
+on cluster-level representations. While efficient, both cluster
+selection and token-level computation in these methods rely
+on fixed cluster or token budgets. Consequently, they lack
+explicit control over preserved attention mass and cannot
+provide accuracy guarantees aligned with top-p objectives.
+Together, these limitations expose a key gap in the design
+space: existing methods either support top-p selection at
+high estimation cost or achieve efficiency by reverting to
+fixed-budget top-k behavior. Bridging this gap requires
+rethinking top-p sparse attention as an end-to-end prob-
+lem that jointly considers estimation, selection, and sparse
+0
+100
+200
+300
+400
+500
+Latency ( s)
+batch=1
+batch=2
+batch=4
+batch=1
+batch=2
+batch=4
+18.5%
+19.1%
+20.5%
+13.5%
+13.8%
+15.1%
+23.5%
+22.6%
+23.5%
+25.6%
+25.0%
+25.3%
+24.9%
+25.5%
+24.0%
+37.7%
+37.8%
+36.2%
+33.1%
+32.8%
+32.0%
+23.2%
+23.3%
+23.5%
+363
+355
+378
+494
+494
+518
+Budget 8k
+Budget 16k
+Selector
+SpGEMV
+Top-P
+SA
+Figure 4. Latency Breakdown of Token-Level Top-p Sparse Atten-
+tion. Shaded bars indicate Top-p estimation overhead. Token-level
+attention score estimation (SpGEMV) and Top-p selection account
+for a substantial fraction of total latency, indicating that top-p
+estimation overhead dominates performance even before sparse
+attention (SA) is applied.
+computation, motivating a hierarchical approach that aligns
+probability-based pruning with the structure of sparse atten-
+tion systems.
+4. Double-P Sparse Attention
+In this section, we present Double-P, a hierarchical top-p
+sparse attention framework designed to jointly optimize
+top-p estimation accuracy, selection overhead, and sparse
+attention cost, shown in Figure 5. Double-P exploits the hier-
+archical structure of modern sparse attention systems by first
+estimating attention mass at the cluster level and then adap-
+tively refining token-level computation through a second
+top-p stage. This design enables accurate, probability-driven
+pruning while avoiding fixed token budgets.
+4.1. Prefilling
+During the prefill stage, the input context is processed once
+to construct the key–value (KV) cache, where keys and val-
+ues are stored as matrices K, V ∈RN×d, with N denoting
+the context length and d the attention head dimension. To
+enable coarse-grained attention estimation, we partition the
+KV cache into clusters by applying k-means clustering (Har-
+tigan & Wong, 1979) over the key vectors K. This groups
+tokens with similar key representations into semantically
+coherent clusters.
+For each cluster i with token set Ti, cluster centroid Ci size
+si = |Ti|, we aggregate token values into a single cluster-
+level representation by summing over tokens,
+VΣ
+i =
+X
+j∈Ti
+vij,
+¯Vi = 1
+si
+VΣ
+i ,
+(2)
+where vij is the j-th value vector in i-th cluster, VΣ
+i denotes
+the sum of values and ¯Vi its normalized average.
+Together, the cluster centroid Ci, size si, and value aggre-
+gates provide a compact and efficient summary of the KV
+4
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+Preﬁll Phase (Clustering)
+Decode Phase 1 (Cluster Level Top-p)
+Decode Phase 2 (Adaptive Approx Top-p)
+KT
+K-Means
+Cl1
+Cl2
+Cl3
+Cl4
+ClM
+The centroid Ci calculation
+Sum of Value calculation VΣ
+q
+Num heads will be processed
+individually
+...
+Cluster pruning based on an estimated attention score 
+Exact
+Approx
+The P2 majorly control the accuracy against error bound
+The estimation of cluster further accelerates efﬁciency
+Exact Part
+Approx Part
+Probability
+×
+C1
+T
+C2
+T
+C3
+T
+C4
+T
+Sort clusters based on
+estimated attention
+A1
+A2
+A3
+A4
+Pruned Clusters
+Token-level top-p estimation overhead is high
+Coarse-grained cluster top-p can be more efﬁcient.
+Ci
+VΣ
+Preprocess Calculation
+Key Observations
+Key Observations
+Reach target error
+rate by controlling
+the top-p: P2 
+KT
+V
+q
+Ci
+T
+V
+q
+Fused Gather & Weighted Attention
+weight: s
+Figure 5. Double-P framework overview. Double-P performs hierarchical top-p sparse attention by first estimating attention mass at the
+cluster level using size-weighted centroids, then adaptively refining token-level computation through a second top-p stage. Exact token
+attention and centroid-based approximations are combined to achieve high accuracy with low estimation and sparse attention cost.
+cache. These representations enable low-cost estimation
+of attention mass at the cluster level and support mixed-
+granularity attention computation in later stages of Double-
+P.
+4.2. Stage 1: Cluster-Level Attention Score Estimation
+During decoding stage, given a query vector q ∈R1×d,
+consider a cluster i of tokens Ti with centroid Ci ∈R1×d
+and size si. We first define the corresponding attention
+logits as
+xij = qk⊤
+ij
+√
+d
+,
+¯xi = qC⊤
+i
+√
+d
+.
+(3)
+where kij is the j-th key vector in i-th cluster, xij denotes
+the exact token-level attention logit and ¯xi is its centroid-
+based approximation. The exact cluster mass is
+Zi =
+X
+j∈Ti
+exp(xij).
+(4)
+Computing Zi exactly requires evaluating all token-level
+logits, which is expensive. Instead, we approximate the
+cluster mass using the centroid logit scaled by the cluster
+size:
+bZi = si exp(¯xi),
+log bZi = ¯xi + log si.
+(5)
+Let C ∈RK×d denote the matrix of all cluster centroids,
+with rows Ci, and let s ∈RK be the vector of cluster sizes.
+Normalizing these approximate masses yields an estimated
+cluster-level attention distribution,
+bA =
+bZ
+P
+ℓbZℓ
+= softmax
+qC⊤
+√
+d
++ log s
+
+,
+(6)
+where bA serves as an approximation of the attention mass
+assigned to the clusters.
+Compared to token-level estimation, this formulation pro-
+vides a low-cost yet informative estimate of how attention is
+distributed across clusters. We then apply a Top-P selection
+over clusters to identify the minimal set whose cumulative
+attention mass exceeds a target threshold p1
+Cp =
+
+
+i
+
+X
+i∈Cp
+bAi ≥p
+
+
+,
+(7)
+with clusters sorted by bAi in descending order.
+4.3. Stage 2: Adaptive Token Budget Allocation for
+Sparse Attention
+While the first-stage cluster-level Top-P provides a coarse
+estimate of attention mass, computing exact token-level at-
+tention for all selected clusters remains unnecessary and
+inefficient. Figure 6 visualizes the absolute attention error
+introduced by replacing token-level attention with cluster-
+centroid estimates across layers and decoding steps. The
+error is strongly long-tailed: a small number of clusters
+contribute the majority of approximation error, while most
+clusters have negligible impact. Besides, the error distribu-
+tion varies significantly across layers and decoding steps.
+Figure 7 further quantifies this observation by showing the
+minimum number of clusters that must be computed with
+exact attention to satisfy a fixed error bound. The required
+number fluctuates widely across layers and decoding steps,
+indicating that enforcing a fixed cluster or token budget
+would either waste computation or violate accuracy guaran-
+tees.
+To address this challenge, we introduce an adaptive token
+budget allocation mechanism for sparse attention based on a
+5
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+High error 
+concentrated 
+in top-ranked 
+clusters
+Error patterns vary across 
+layers and decoding steps
+Figure 6. Heatmap of absolute error between exact token-level
+attention and cluster-centroid–based approximation, indexed by
+cluster rank. High approximation error is concentrated in a small
+number of top-ranked clusters, while the error distribution varies
+significantly across layers and decoding steps.
+second Top-P stage. Rather than assigning a fixed token bud-
+get, this stage refines computation by allocating token-level
+attention in proportion to each cluster’s estimated contri-
+bution to the overall attention mass. Clusters with higher
+impact are assigned exact token-level computation, while
+clusters with lower impact are approximated using centroid-
+based summaries. The emphasized curve shown in Figure 7
+corresponds to the clusters selected by the second-stage top-
+p in Double-P, which closely matches the minimum required
+clusters given a certain error threshold. This result shows
+that the second top-p effectively allocates exact computation
+only where necessary, achieving near-minimal cost while
+maintaining bounded attention error.
+After the second top-p selection, we partition the clusters
+into two disjoint sets: clusters that receive exact token-level
+attention and clusters whose contributions are approximated.
+Let Cexact denote the set of clusters assigned to exact com-
+putation, and Capprox denote the remaining clusters.
+To combine exact and approximate contributions in a unified
+manner, we normalize both using a shared attention mass,
+eZ =
+X
+i∈Cexact
+X
+j∈Ti
+exp(xij) +
+X
+i∈Capprox
+bZi.
+(8)
+The final attention output is then computed as a mixture of
+exact and approximate contributions,
+o(q) =
+X
+i∈Cexact
+X
+j∈Ti
+exp(xij)
+eZ
+vij +
+X
+i∈Capprox
+bZi
+eZ
+¯Vi, (9)
+where exact tokens contribute through their full attention
+weights, and approximate clusters contribute proportionally
+to their estimated attention mass.
+4.4. Efficient kernel implementation
+We design efficient GPU kernel implementations that mini-
+mizes selection overhead and maximizes data locality during
+0
+20
+40
+60
+80
+100
+Layer x Decode Step
+0
+200
+400
+600
+800
+1000
+Safe Boundary Cluster Index
+Estimation Boundary
+Stage 2 Top-p
+1% Error Threshold
+5% Error Threshold
+10% Error Threshold
+Figure 7. Adaptive cluster selection for bounded attention error.
+The minimum number of clusters required to satisfy a given error
+threshold varies significantly across layers and decoding steps. The
+bold line shows the number of clusters selected by the second-stage
+Top-P in Double-P, which closely tracks the minimum required
+clusters, demonstrating near-optimal adaptive allocation.
+sparse attention computation.
+Efficient Top-p. Both stages of Double-P rely on Top-P
+selection over attention scores that are already sorted. We
+implement a custom Top-P kernel that operates directly on
+sorted tensors, performing prefix-sum accumulation and
+early stopping to identify the minimal set of elements whose
+cumulative probability exceeds the target threshold.
+Efficient Token & Cluster Gathering. After second Top-
+P selection, we fuse gathering selected tokens and cluster
+centroids into one kernel, and copy them into a contiguous
+memory buffer. This fusion step enables coalesced reads for
+subsequent attention computation.
+Efficient Sparse Attention. We compute sparse attention
+using a weighted variant of FlashAttention over the fused
+buffers, introduced by RetroInfer (Chen et al., 2025). Exact
+tokens and approximate cluster summaries are processed
+uniformly within the same attention kernel. This design
+avoids separate kernels for exact and approximate attention.
+5. Evaluation
+We evaluate Double-P from both accuracy and efficiency
+perspectives to assess its effectiveness for long-context in-
+ference. Our experiments focus on (i) downstream task
+accuracy, and (ii) end-to-end decoding latency with detailed
+breakdowns of estimation and sparse attention cost. We
+compare against state-of-the-art baselines across multiple
+benchmarks, and context lengths to demonstrate robustness
+and practical accuracy efficiency gains.
+5.1. Experimental Setup
+Hardware and system configuration. All experiments are
+conducted on a single-node GPU server equipped with one
+6
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+16k
+32k
+64k
+Context length
+4
+2
+0
+Accuracy drop (%)
+Ruler Accuracy Drop
+1
+2
+4
+8
+Batch size
+0
+10
+20
+30
+End-to-end latency (ms)
+33.4
+50.6
+1.08x
+1.30x
+1.65x
+2.04x
+0.89x
+1.02x
+1.39x
+2.06x
+1.10x
+1.28x
+1.61x
+2.23x
+Context length = 16k
+1
+2
+4
+Batch size
+0
+10
+20
+30
+33.6
+50.4
+1.26x
+1.46x
+2.13x
+1.04x
+1.43x
+1.98x
+1.28x
+1.62x
+2.13x
+Context length = 32k
+1
+2
+Batch size
+0
+10
+20
+30
+33.1
+50.1
+1.50x
+2.05x
+1.39x
+2.13x
+1.62x
+2.20x
+Context length = 64k
+Full Attention
+Quest
+RetroInfer
+Ours
+Figure 8. Accuracy drop and end-to-end decoding latency on RULER. Double-P achieves near-zero accuracy drop compared with full
+attention while consistently delivering faster inference.
+NVIDIA H100 PCIe GPU (80GB memory) and an Intel(R)
+Xeon(R) Gold 5416S CPU, using CUDA 12.8 and PyTorch
+2.8.
+Models. We evaluate Double-P on the representative open-
+source long-context LLM: LLaMA3.1-8B (Grattafiori et al.,
+2024), with context lengths up to 128K tokens. It has 32
+layers and 32 heads, adopts group query attention (GQA)
+with group size 4.
+Baselines. We compare Double-P against representative
+sparse attention baselines covering both page-level and
+cluster-based designs. For fair comparison, all methods
+preserve sink tokens (4 tokens) and sliding-window tokens
+(64 tokens) at every layer (Xiao et al., 2023), while sparse
+attention is applied only to the remaining middle tokens.
+(1) Quest (Tang et al., 2024b) is a page-level method that
+selects top-k pages based on key bounds; we follow the
+default page size 16 and retrieve 25% of the tokens. (2)
+RetroInfer (Chen et al., 2025) is a cluster-based method
+that retrieves a fixed number of top-k clusters and performs
+sparse attention over tokens and cluster centroids; we use the
+cluster configurations and retrieval budgets suggested by the
+authors. (3) Twilight (Lin et al., 2025) is a token-level top-
+p sparse attention method that performs select-then-prune
+using approximate token-level attention estimation under a
+fixed selection budget; we use the recommended 25% token
+budget from the original paper on Quest.
+Benchmarks. We evaluate accuracy on two established
+long-context benchmarks. (1) RULER (Hsieh et al., 2024)
+is a comprehensive benchmark consisting of 13 tasks, with
+context lengths ranging from 4K to 128K tokens. (2) Long-
+Bench (Bai et al., 2024) focuses on realistic long-context
+applications and comprises six major task categories with
+21 individual tasks. The average input length of most tasks
+ranges from 5K to 15K tokens.
+5.2. Accuracy
+Accuracy on RULER. Table 2 reports average RULER ac-
+curacy for LLaMA-3.1-8B across context lengths. Double-P
+consistently achieves the highest accuracy among sparse at-
+tention methods, improving over the strongest baseline by
++1.31, +1.79, and +0.78 absolute points at 16K, 32K, and
+Table 2.
+Accuracy comparison on Ruler and LongBench for
+LLaMA3.1-8B.
+Method
+16k
+32k
+64k
+Avg.
+LongBench
+LLaMA-3.1-8B
+93.25 90.00 85.36 89.54
+39.33
+Quest
+89.24 85.95 83.61 86.27
+38.76
+RetroInfer
+91.56 88.12 83.77 87.82
+39.03
+Quest + Twi
+86.73 86.50 81.87 85.03
+38.97
+Double-P (Ours) 92.87 89.91 84.55 89.08
+39.06
++1.31 +1.79 +0.78 +1.26
++0.03
+64K context lengths, respectively. On average, Double-P
+yields a +1.26 point gain and achieves near-zero accuracy
+drop compared with full attention. These results demon-
+strate that Double-P preserves attention mass more reliably
+than prior methods, translating directly into higher accuracy
+under long-context inference.
+Accuracy on LongBench. Table 2 reports performance on
+LongBench. Double-P achieves the highest accuracy among
+all sparse attention methods and remains within a near-zero
+gap to full attention. Double-P maintains strong generaliza-
+tion across heterogeneous LongBench tasks, demonstrating
+that its probability-driven selection strategy preserves atten-
+tion quality beyond synthetic benchmarks.
+We report the full per-task accuracy results in the appendix.
+5.3. Efficiency
+We evaluate the efficiency of Double-P and other baselines
+with different context lengths and batch sizes. We use
+Llama-3.1-8B and NIAH to measure both attention latency
+breakdown and end-to-end decoding latency.
+Attention latency. Figure 9 shows the breakdown of atten-
+tion computation across sparse attention methods, where
+shaded bars indicate top-p estimation overhead. In ex-
+isting top-p approaches, token-level estimation dominates
+attention latency, accounting for over 60% of the total
+cost. Double-P largely eliminates this overhead by replacing
+token-level estimation with efficient cluster-level approxi-
+mation. In addition, its adaptive token budget allocation
+significantly reduces the cost of the final sparse attention
+step by avoiding unnecessary token-level computation on
+low-impact clusters. Together, these effects enable Double-
+7
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+Quest-Twi
+RetroInfer
+Ours
+Quest-Twi
+RetroInfer
+Ours
+Quest-Twi
+RetroInfer
+Ours
+Quest-Twi
+RetroInfer
+Ours
+284
+326
+194
+286
+396
+223
+295
+406
+273
+331
+437
+337
+batch1
+batch2
+batch4
+batch8
+Context length = 16k
+Quest-Twi
+RetroInfer
+Ours
+Quest-Twi
+RetroInfer
+Ours
+Quest-Twi
+RetroInfer
+Ours
+363
+375
+234
+355
+398
+272
+378
+420
+373
+batch1
+batch2
+batch4
+Context length = 32k
+0
+100
+200
+300
+400
+500
+Latency ( s)
+Quest-Twi
+RetroInfer
+Ours
+Quest-Twi
+RetroInfer
+Ours
+506
+398
+290
+506
+500
+325
+batch1
+batch2
+Context length = 64k
+Selector
+SpGEMV
+Top-P
+Attention
+Figure 9. Attention latency breakdown. Shaded bars indicate
+top-p estimation overhead. Double-P minimizes this cost and
+achieves significant attention-level speedups compared to prior
+sparse attention methods.
+P to achieve up to 1.74× and 1.78× attention-level speedup
+over Quest-Twilight and RetroInfer, respectively.
+End-to-end decoding latency. Figure 8 reports the end-to-
+end decoding latency per output token across sparse atten-
+tion methods, together with the corresponding accuracy drop
+relative to full attention. Double-P achieves up to 1.11×
+and 1.26× speedup over Quest and RetroInfer, respectively,
+while maintaining a near-zero accuracy drop compared
+with full attention. Moreover, Double-P outperforms full
+attention by up to 2.23×, demonstrating that its algorith-
+mic efficiency translates directly into practical decoding
+speedups without sacrificing accuracy.
+5.4. Ablation Study
+Figure 10 analyzes the sensitivity of Double-P to the two top-
+p thresholds controlling attention mass preservation at the
+cluster level (p1) and token-level refinement (p2). Varying
+these parameters reveals a clear accuracy–efficiency trade-
+off: larger p1 and p2 retain a greater fraction of attention
+mass and improve accuracy, while smaller values reduce
+computation and yield higher efficiency. In practice, we
+select (p1, p2) = (0.95, 0.7) for LLaMA-3.1-8B, which
+provides a balanced trade-off between accuracy and speed.
+We further evaluate Double-P on the Qwen-3-8B model
+(Yang et al., 2025a), with (p1, p2) = (0.99, 0.8). The corre-
+sponding accuracy results on RULER and LongBench are
+reported in Table 3.
+18.8
+19.0
+19.2
+19.4
+19.6
+19.8
+20.0
+Latency
+50
+52
+54
+56
+58
+60
+Accuracy
+0.95,0.5
+0.95,0.6
+0.95,0.7
+0.95,0.8
+0.9,0.6
+0.9,0.7
+0.9,0.8
+0.85,0.5
+0.85,0.6
+0.85,0.7
+0.85,0.8
+Task = cwe, Context Length = 32k
+Figure 10. Accuracy and latency of different Double-P configura-
+tions tested on Ruler 32k cwe task.
+Table 3.
+Accuracy comparison on Ruler and LongBench for
+Qwen3-8B.
+Method
+16k
+32k
+64k
+Avg.
+LongBench
+Qwen3-8B
+91.25 90.59 80.40 87.41
+35.82
+Quest
+77.12 79.80 60.12 72.35
+35.52
+RetroInfer
+91.16 90.65 80.09
+87.3
+35.63
+Quest + Twi
+76.69 79.50 58.59 71.59
+35.26
+Double-P (Ours) 91.02 90.36 79.26 86.88
+35.78
+6. Conclusion
+This paper proposes Double-P, a hierarchical top-p sparse
+attention framework for efficient long-context LLM infer-
+ence.
+By jointly optimizing attention mass estimation,
+candidate selection, and sparse attention, Double-P aligns
+probability-based pruning with the hierarchical structure
+of sparse attention systems, eliminating fixed-budget con-
+straints and enabling adaptive allocation of token-level com-
+putation across decoding steps. As a result, Double-P pre-
+serves top-p attention guarantees and consistently achieves
+higher accuracy than prior sparse attention methods, remain-
+ing within a near-zero gap to full attention. At the same
+time, Double-P delivers substantial efficiency improvements,
+achieving up to 1.78× attention-level speedup over token-
+level top-p methods and up to 1.26× end-to-end decoding
+speedup over strong sparse attention baselines, while accel-
+erating inference by up to 2.23× compared to full attention.
+These findings demonstrate that effective top-p sparse at-
+tention requires adaptive, probability-driven computation
+across multiple levels of abstraction, and position Double-P
+as a principled and scalable foundation for future sparse
+attention designs in long-context language models.
+8
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+Acknowledgements
+This paper is supported in part by SRC JUMP 2.0 Center for
+Processing with Intelligent Storage and Memory (PRISM)
+and Center for Machine-Integrated Computing and Security
+(MICS).
+Impact Statement
+This paper presents a new sparse attention framework aimed
+at improving the efficiency and accuracy of long-context
+inference in large language models. By reducing compu-
+tational and memory overhead while preserving attention
+quality, this work contributes to more scalable and accessi-
+ble deployment of LLMs in practical applications such as
+document understanding, retrieval, and reasoning over long
+inputs.
+The techniques introduced in this paper are purely algorith-
+mic and system-level improvements to existing attention
+mechanisms and do not introduce new capabilities that fun-
+damentally alter the intended use of language models. As
+such, we do not foresee direct negative societal or ethi-
+cal consequences arising uniquely from this work beyond
+those already associated with large language models more
+broadly.
+References
+Appalaraju, S., Jasani, B., Kota, B. U., Xie, Y., and Man-
+matha, R. Docformer: End-to-end transformer for doc-
+ument understanding. In Proceedings of the IEEE/CVF
+international conference on computer vision, pp. 993–
+1003, 2021.
+Bai, Y., Lv, X., Zhang, J., Lyu, H., Tang, J., Huang, Z.,
+Du, Z., Liu, X., Zeng, A., Hou, L., et al. Longbench: A
+bilingual, multitask benchmark for long context under-
+standing. In Proceedings of the 62nd annual meeting of
+the association for computational linguistics (volume 1:
+Long papers), pp. 3119–3137, 2024.
+Chen, Y., Zhang, J., Lu, B., Zhang, Q., Zhang, C., Luo, J.,
+Liu, D., Jiang, H., Chen, Q., Liu, J., et al. Retroinfer:
+A vector-storage approach for scalable long-context llm
+inference. arXiv preprint arXiv:2505.02922, 2025.
+Chen, Z., Sadhukhan, R., Ye, Z., Zhou, Y., Zhang, J., Nolte,
+N., Tian, Y., Douze, M., Bottou, L., Jia, Z., et al. Mag-
+icpig: Lsh sampling for efficient llm generation. arXiv
+preprint arXiv:2410.16179, 2024.
+Fan, W., Ding, Y., Ning, L., Wang, S., Li, H., Yin, D.,
+Chua, T.-S., and Li, Q. A survey on rag meeting llms:
+Towards retrieval-augmented large language models. In
+Proceedings of the 30th ACM SIGKDD conference on
+knowledge discovery and data mining, pp. 6491–6501,
+2024.
+Feng, Y., Lv, J., Cao, Y., Xie, X., and Zhou, S. K. Ada-
+kv: Optimizing kv cache eviction by adaptive budget
+allocation for efficient llm inference.
+arXiv preprint
+arXiv:2407.11550, 2024.
+Frantar, E., Ashkboos, S., Hoefler, T., and Alistarh, D. Gptq:
+Accurate post-training quantization for generative pre-
+trained transformers. arXiv preprint arXiv:2210.17323,
+2022.
+Gao, Y., Zeng, Z., Du, D., Cao, S., Zhou, P., Qi, J., Lai,
+J., So, H. K.-H., Cao, T., Yang, F., et al. Seerattention:
+Learning intrinsic sparse attention in your llms. arXiv
+preprint arXiv:2410.13276, 2024.
+Grattafiori, A., Dubey, A., Jauhri, A., Pandey, A., Kadian,
+A., Al-Dahle, A., Letman, A., Mathur, A., Schelten, A.,
+Vaughan, A., et al. The llama 3 herd of models. arXiv
+preprint arXiv:2407.21783, 2024.
+Gu, A. and Dao, T. Mamba: Linear-time sequence mod-
+eling with selective state spaces. In First conference on
+language modeling, 2024.
+Hartigan, J. A. and Wong, M. A. Algorithm as 136: A
+k-means clustering algorithm. Journal of the royal statis-
+tical society. series c (applied statistics), 28(1):100–108,
+1979.
+Hooper, C., Kim, S., Mohammadzadeh, H., Mahoney,
+M. W., Shao, Y. S., Keutzer, K., and Gholami, A.
+Kvquant: Towards 10 million context length llm infer-
+ence with kv cache quantization. Advances in Neural
+Information Processing Systems, 37:1270–1303, 2024.
+Hsieh, C.-P., Sun, S., Kriman, S., Acharya, S., Rekesh, D.,
+Jia, F., Zhang, Y., and Ginsburg, B. Ruler: What’s the
+real context size of your long-context language models?
+arXiv preprint arXiv:2404.06654, 2024.
+Jiang, H., Li, Y., Zhang, C., Wu, Q., Luo, X., Ahn, S., Han,
+Z., Abdi, A. H., Li, D., Lin, C.-Y., et al. Minference
+1.0: Accelerating pre-filling for long-context llms via dy-
+namic sparse attention. Advances in Neural Information
+Processing Systems, 37:52481–52515, 2024.
+Jin, B., Yoon, J., Han, J., and Arik, S. O. Long-context llms
+meet rag: Overcoming challenges for long inputs in rag.
+arXiv preprint arXiv:2410.05983, 2024.
+Jones, D., Park, J., Morse, M. J., Lee, M., Langston, M. H.,
+and Lott, C. Quoka: Query-oriented kv selection for
+efficient llm prefill. ICLR 2026, 2026.
+9
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+Kang, H., Zhang, Q., Kundu, S., Jeong, G., Liu, Z., Krishna,
+T., and Zhao, T. Gear: An efficient kv cache compression
+recipe for near-lossless generative inference of llm. arXiv
+preprint arXiv:2403.05527, 2024.
+Katharopoulos, A., Vyas, A., Pappas, N., and Fleuret, F.
+Transformers are rnns: Fast autoregressive transformers
+with linear attention. In International conference on ma-
+chine learning, pp. 5156–5165. PMLR, 2020.
+Kwon, W., Li, Z., Zhuang, S., Sheng, Y., Zheng, L., Yu,
+C. H., Gonzalez, J., Zhang, H., and Stoica, I. Efficient
+memory management for large language model serving
+with pagedattention. In Proceedings of the 29th sym-
+posium on operating systems principles, pp. 611–626,
+2023.
+Li, Y., Huang, Y., Yang, B., Venkitesh, B., Locatelli, A., Ye,
+H., Cai, T., Lewis, P., and Chen, D. Snapkv: Llm knows
+what you are looking for before generation. Advances
+in Neural Information Processing Systems, 37:22947–
+22970, 2024.
+Lin, C., Tang, J., Yang, S., Wang, H., Tang, T., Tian, B.,
+Stoica, I., Han, S., and Gao, M. Twilight: Adaptive
+attention sparsity with hierarchical top-p pruning. arXiv
+preprint arXiv:2502.02770, 2025.
+Lin, J., Tang, J., Tang, H., Yang, S., Chen, W.-M., Wang,
+W.-C., Xiao, G., Dang, X., Gan, C., and Han, S. Awq:
+Activation-aware weight quantization for on-device llm
+compression and acceleration. Proceedings of machine
+learning and systems, 6:87–100, 2024.
+Liu, A., Mei, A., Lin, B., Xue, B., Wang, B., Xu, B., Wu,
+B., Zhang, B., Lin, C., Dong, C., et al. Deepseek-v3.
+2: Pushing the frontier of open large language models.
+arXiv preprint arXiv:2512.02556, 2025a.
+Liu, D., Chen, M., Lu, B., Jiang, H., Han, Z., Zhang, Q.,
+Chen, Q., Zhang, C., Ding, B., Zhang, K., et al. Re-
+trievalattention: Accelerating long-context llm inference
+via vector retrieval. arXiv preprint arXiv:2409.10516,
+2024.
+Liu, G., Li, C., Zhao, J., Zhang, C., and Guo, M. Clus-
+terkv: Manipulating llm kv cache in semantic space for
+recallable compression. In 2025 62nd ACM/IEEE Design
+Automation Conference (DAC), pp. 1–7. IEEE, 2025b.
+Liu, Z., Luo, X., Guo, J., Ni, W., Zhou, Y., Guan, Y.,
+Guo, C., Cui, W., Feng, Y., Guo, M., et al. Vq-llm:
+High-performance code generation for vector quantiza-
+tion augmented llm inference. In 2025 IEEE International
+Symposium on High Performance Computer Architecture
+(HPCA), pp. 1496–1509. IEEE, 2025c.
+Liu, Z., Ni, W., Leng, J., Feng, Y., Guo, C., Chen, Q., Li, C.,
+Guo, M., Ma, Y., Zhang, F., et al. Juno++: Optimizing
+anns and enabling efficient sparse attention in llm via
+ray tracing core. ACM Transactions on Architecture and
+Code Optimization, 22(4):1–25, 2025d.
+Lu, E., Jiang, Z., Liu, J., Du, Y., Jiang, T., Hong, C., Liu,
+S., He, W., Yuan, E., Wang, Y., et al. Moba: Mixture
+of block attention for long-context llms. arXiv preprint
+arXiv:2502.13189, 2025.
+Luo, C., Shen, Y., Zhu, Z., Zheng, Q., Yu, Z., and Yao, C.
+Layoutllm: Layout instruction tuning with large language
+models for document understanding. In Proceedings of
+the IEEE/CVF conference on computer vision and pattern
+recognition, pp. 15630–15640, 2024.
+Tang, H., Lin, Y., Lin, J., Han, Q., Hong, S., Yao, Y., and
+Wang, G. Razorattention: Efficient kv cache compression
+through retrieval heads. arXiv preprint arXiv:2407.15891,
+2024a.
+Tang, J., Zhao, Y., Zhu, K., Xiao, G., Kasikci, B., and Han,
+S. Quest: Query-aware sparsity for efficient long-context
+llm inference. arXiv preprint arXiv:2406.10774, 2024b.
+Team, G., Anil, R., Borgeaud, S., Alayrac, J.-B., Yu, J., Sori-
+cut, R., Schalkwyk, J., Dai, A. M., Hauth, A., Millican,
+K., et al. Gemini: a family of highly capable multimodal
+models. arXiv preprint arXiv:2312.11805, 2023.
+Tseng, A., Chee, J., Sun, Q., Kuleshov, V., and De Sa,
+C. Quip#: Even better llm quantization with hadamard
+incoherence and lattice codebooks.
+arXiv preprint
+arXiv:2402.04396, 2024.
+Van Baalen, M., Kuzmin, A., Koryakovskiy, I., Nagel, M.,
+Couperus, P., Bastoul, C., Mahurin, E., Blankevoort, T.,
+and Whatmough, P. Gptvq: The blessing of dimensional-
+ity for llm quantization. arXiv preprint arXiv:2402.15319,
+2024.
+Vaswani, A., Shazeer, N., Parmar, N., Uszkoreit, J., Jones,
+L., Gomez, A. N., Kaiser, Ł., and Polosukhin, I. At-
+tention is all you need. Advances in neural information
+processing systems, 30, 2017.
+Xiao, G., Tian, Y., Chen, B., Han, S., and Lewis, M. Ef-
+ficient streaming language models with attention sinks.
+arXiv preprint arXiv:2309.17453, 2023.
+Xiao, G., Tang, J., Zuo, J., Guo, J., Yang, S., Tang, H.,
+Fu, Y., and Han, S. Duoattention: Efficient long-context
+llm inference with retrieval and streaming heads. arXiv
+preprint arXiv:2410.10819, 2024.
+Xu, R., Xiao, G., Huang, H., Guo, J., and Han, S. Xattention:
+Block sparse attention with antidiagonal scoring. arXiv
+preprint arXiv:2503.16428, 2025.
+10
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+Yang, A., Li, A., Yang, B., Zhang, B., Hui, B., Zheng, B.,
+Yu, B., Gao, C., Huang, C., Lv, C., et al. Qwen3 technical
+report. arXiv preprint arXiv:2505.09388, 2025a.
+Yang, A., Yu, B., Li, C., Liu, D., Huang, F., Huang, H.,
+Jiang, J., Tu, J., Zhang, J., Zhou, J., et al. Qwen2. 5-
+1m technical report. arXiv preprint arXiv:2501.15383,
+2025b.
+Yang, S., Guo, J., Tang, H., Hu, Q., Xiao, G., Tang, J., Lin,
+Y., Liu, Z., Lu, Y., and Han, S. Lserve: Efficient long-
+sequence llm serving with unified sparse attention. arXiv
+preprint arXiv:2502.14866, 2025c.
+Yuan, J., Gao, H., Dai, D., Luo, J., Zhao, L., Zhang, Z.,
+Xie, Z., Wei, Y., Wang, L., Xiao, Z., et al. Native sparse
+attention: Hardware-aligned and natively trainable sparse
+attention. In Proceedings of the 63rd Annual Meeting of
+the Association for Computational Linguistics (Volume 1:
+Long Papers), pp. 23078–23097, 2025.
+Yue, Y., Yuan, Z., Duanmu, H., Zhou, S., Wu, J., and Nie,
+L. Wkvquant: Quantizing weight and key/value cache
+for large language models gains more. arXiv preprint
+arXiv:2402.12065, 2024.
+Zhang, H., Ji, X., Chen, Y., Fu, F., Miao, X., Nie, X., Chen,
+W., and Cui, B. Pqcache: Product quantization-based
+kvcache for long context llm inference. Proceedings of
+the ACM on Management of Data, 3(3):1–30, 2025a.
+Zhang, J., Xiang, C., Huang, H., Wei, J., Xi, H., Zhu,
+J., and Chen, J.
+Spargeattn: Accurate sparse atten-
+tion accelerating any model inference. arXiv preprint
+arXiv:2502.18137, 2025b.
+Zhang, Z., Sheng, Y., Zhou, T., Chen, T., Zheng, L., Cai,
+R., Song, Z., Tian, Y., R´e, C., Barrett, C., et al. H2o:
+Heavy-hitter oracle for efficient generative inference of
+large language models. Advances in Neural Information
+Processing Systems, 36:34661–34710, 2023.
+Zhu, K., Tang, T., Xu, Q., Gu, Y., Zeng, Z., Kadekodi,
+R., Zhao, L., Li, A., Krishnamurthy, A., and Kasikci,
+B. Tactic: Adaptive sparse attention with clustering and
+distribution fitting for long-context llms. arXiv preprint
+arXiv:2502.12216, 2025.
+11
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+A. Full Benchmark Results
+A.1. Ruler
+Table 4. Ruler results across tasks for LLaMA-3.1-8B and Qwen3-8B, 16K context length.
+Method
+s1 niah s2 niah s3 niah mk1 niah mk2 niah mk3 niah mv niah mq niah
+vt
+fwe
+cwe
+qa 1
+qa 2
+Avg.
+LLaMA-3.1-8B 100.00
+100.00
+100.00
+100.00
+100.00
+100.00
+96.50
+100.00
+99.60
+89.60 98.00 82.00 64.00 94.59
+Quest
+99.00
+100.00
+87.00
+100.00
+96.00
+70.00
+95.25
+97.75
+98.60
+86.50 88.00 84.00 58.00 89.24
+RetroInfer
+100.00
+99.50
+99.50
+100.00
+98.50
+96.50
+95.62
+99.88
+99.90
+82.40 87.00 76.00 55.50 91.56
+Quest + Twi
+99.00
+100.00
+80.50
+96.00
+95.50
+69.50
+94.62
+96.50
+98.80
+81.70 86.33 74.50 54.50 86.73
+Ours
+100.00
+100.00
+100.00
+100.00
+99.5
+98.00
+97.00
+99.75
+99.50
+92.90 88.67 78.00 54.00 92.87
+Qwen3-8B
+100.00
+100.00
+100.00
+99.50
+100.00
+99.00
+92.88
+100.00
+100.00 91.65 93.17 59.50 50.50 91.25
+Quest
+98.00
+98.00
+53.00
+99.00
+84.00
+40.00
+86.25
+86.38
+94.30
+67.40 90.67 58.50 47.00 77.12
+RetroInfer
+100.00
+100.00
+100.00
+99.50
+100.00
+99.00
+93.88
+100.00
+100.00 92.20 92.50 59.00 49.00 91.16
+Quest + Twi
+99.00
+98.50
+52.50
+98.50
+83.50
+36.50
+86.88
+86.25
+92.70
+66.20 90.00 61.00 45.50 76.69
+Ours
+100.00
+100.00
+99.50
+99.00
+100.00
+99.00
+92.88
+99.88
+99.70
+92.60 92.67 59.00 49.00 91.02
+Table 5. Ruler results across tasks for LLaMA-3.1-8B and Qwen3-8B, 32K context length.
+Method
+s1 niah s2 niah s3 niah mk1 niah mk2 niah mk3 niah mv niah mq niah
+vt
+fwe
+cwe
+qa 1
+qa 2
+Avg.
+LLaMA-3.1-8B 100.00
+100.00
+100.00
+98.50
+100.00
+100.00
+97.38
+99.25
+99.80 50.40 95.17 75.50 54.00 90.00
+Quest
+97.50
+100.00
+86.50
+99.00
+97.50
+89.00
+92.38
+96.50
+99.00 44.50 90.00 73.00 52.50 85.95
+RetroInfer
+100.00
+100.00
+100.00
+98.00
+99.50
+98.50
+95.38
+98.75
+99.20 37.20 90.50 76.00 52.50 88.12
+Quest + Twi
+99.00
+98.50
+90.00
+99.50
+99.00
+88.50
+90.12
+95.88
+99.60 47.05 90.83 73.50 53.00 86.50
+Ours
+100.00
+100.00
+100.00
+99.50
+99.00
+98.50
+97.12
+99.50
+99.20 60.35 91.17 72.50 52.00 89.91
+Qwen3-8B
+100.00
+100.00
+100.00
+99.00
+97.50
+96.50
+99.00
+99.50
+99.80 80.65 95.17 60.50 50.00 90.59
+Quest
+100.00
+100.00
+72.50
+99.50
+89.00
+43.50
+93.12
+86.62
+92.60 60.85 90.17 62.00 47.50 79.80
+RetroInfer
+100.00
+100.00
+100.00
+99.50
+97.50
+97.50
+99.25
+99.12
+99.80 79.90 94.83 60.00 51.00 90.65
+Quest + Twi
+100.00
+99.00
+72.00
+99.00
+90.50
+42.50
+92.88
+84.00
+91.00 61.35 89.33 62.50 49.50 79.50
+Ours
+100.00
+99.50
+99.50
+99.00
+97.50
+95.50
+99.00
+99.50
+99.40 81.75 95.00 59.00 50.00 90.36
+Table 6. Ruler results across tasks for LLaMA-3.1-8B and Qwen3-8B, 64K context length.
+Method
+s1 niah s2 niah s3 niah mk1 niah mk2 niah mk3 niah mv niah mq niah
+vt
+fwe
+cwe
+qa 1
+qa 2
+Avg.
+LLaMA-3.1-8B 100.00
+100.00
+100.00
+100.00
+99.00
+96.50
+98.38
+99.75
+98.70
+9.50
+86.33 72.50 49.00 85.36
+Quest
+100.00
+99.50
+93.50
+96.50
+98.00
+90.50
+98.39
+98.62
+95.75
+9.95
+85.17 73.00 48.00 83.61
+RetroInfer
+100.00
+100.00
+100.00
+100.00
+96.50
+90.50
+97.50
+99.75
+98.10
+5.05
+79.67 72.50 49.50 83.77
+Quest + Twi
+100.00
+99.50
+93.00
+96.00
+95.50
+71.50
+99.25
+96.25
+96.70 11.10 85.00 72.50 48.00 81.87
+Ours
+100.00
+100.00
+100.00
+100.00
+98.00
+92.50
+97.62
+99.75
+96.90 13.75 79.67 72.50 48.50 84.55
+Qwen3-8B
+100.00
+100.00
+100.00
+90.50
+76.50
+31.00
+95.50
+97.25
+99.70 68.20 78.50 66.50 41.50 80.40
+Quest
+99.50
+69.50
+35.50
+69.50
+58.50
+3.00
+78.75
+71.50
+85.30 35.95 78.00 59.50 37.00 60.12
+RetroInfer
+100.00
+99.50
+100.00
+90.00
+75.00
+29.50
+94.88
+97.12
+99.70 68.75 77.67 67.50 41.50 80.09
+Quest + Twi
+99.50
+62.00
+31.50
+80.00
+63.64
+0.00
+73.38
+65.62
+80.43 31.43 75.83 57.72 40.68 58.59
+Ours
+100.00
+98.50
+96.50
+89.00
+72.00
+28.00
+94.50
+95.25
+97.00 70.50 78.67 69.00 41.50 79.26
+A.2. LongBench
+12
+
+Double-P: Hierarchical Top-P Sparse Attention for Long-Context LLMs
+Table 7. LongBench results across tasks for LLaMA-3.1-8B and Qwen3-8B.
+Method
+2Wiki
+Gov
+Hotpot
+Lcc
+News Field
+Musi
+Narr
+Retriv Qasper Qmsum Repo
+Triv
+Avg.
+LLaMA-3.1-8B
+16.16 34.38
+16.82
+63.16 26.74 27.64 11.72 31.96 97.73
+13.18
+23.23
+57.03 91.48 39.33
+Quest
+16.27 34.51
+16.69
+63.22 26.86 27.27 11.94 33.77 96.58
+12.94
+23.75
+50
+90.03 38.76
+RetroInfer
+16.1
+34.37
+17.49
+61.72 25.61
+27.4
+11.75 33.08 96.74
+13.02
+22.48
+56.08 91.49 39.03
+Quest + Twilight 16.38 34.05
+16.72
+63.55 26.82 26.92 11.54 31.43 95.78
+12.85
+23.25
+56.23 91.02 38.96
+Ours
+16.18 34.93
+17.1
+62.85 26.78 27.36 11.47 32.07 96.22
+12.67
+22.66
+56.17 91.32 39.06
+Qwen3-8B
+12.68 29.87
+12.86
+67.52 23.04 26.38
+7.5
+3.74
+95.46
+11.44
+21.12
+63.79 90.21 35.82
+Quest
+13.24 30.32
+12.44
+67.42 23.05
+25.8
+7.76
+3.46
+94.5
+11.39
+22.18
+61.73 88.53 35.52
+RetroInfer
+12.08 29.91
+12.73
+67.5
+22.69 26.04
+7.89
+3.62
+94.25
+11.43
+20.53
+64.35 90.21 35.63
+Quest + Twilight 13.05 30.91
+11.82
+67.53 23.56 24.95
+7.54
+3.33
+92.5
+11.53
+21.77
+61.35 88.56 35.26
+Ours
+12.61 30.02
+12.48
+67.71 22.16 26.27
+7.54
+3.74
+95.21
+11.72
+20.77
+64.48 90.46 35.78
+13

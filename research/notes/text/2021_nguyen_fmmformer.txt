@@ -1,0 +1,1239 @@
+FMMformer: Efﬁcient and Flexible Transformer
+via Decomposed Near-ﬁeld and Far-ﬁeld Attention
+Tan M. Nguyen
+Department of Mathematics
+University of California, Los Angeles
+Los Angeles, CA, USA
+Vai Suliafu ∗
+School of Computing
+Scientiﬁc Computing and Imaging (SCI) Institute
+University of Utah, Salt Lake City, UT, USA
+Stanley J. Osher
+Department of Mathematics
+University of California, Los Angeles
+Los Angeles, CA, USA
+Long Chen
+Department of Mathematics
+University of California, Irvine
+Irvine, CA, USA
+Bao Wang †
+Department of Mathematics
+Scientiﬁc Computing and Imaging (SCI) Institute
+University of Utah, Salt Lake City, UT, USA
+Abstract
+We propose FMMformers, a class of efﬁcient and ﬂexible transformers inspired
+by the celebrated fast multipole method (FMM) for accelerating interacting parti-
+cle simulation. FMM decomposes particle-particle interaction into near-ﬁeld and
+far-ﬁeld components and then performs direct and coarse-grained computation,
+respectively. Similarly, FMMformers decompose the attention into near-ﬁeld and
+far-ﬁeld attention, modeling the near-ﬁeld attention by a banded matrix and the
+far-ﬁeld attention by a low-rank matrix. Computing the attention matrix for FMM-
+formers requires linear complexity in computational time and memory footprint
+with respect to the sequence length. In contrast, standard transformers suffer from
+quadratic complexity. We analyze and validate the advantage of FMMformers
+over the standard transformer on the Long Range Arena and language modeling
+benchmarks. FMMformers can even outperform the standard transformer in terms
+of accuracy by a signiﬁcant margin. For instance, FMMformers achieve an average
+classiﬁcation accuracy of 60.74% over the ﬁve Long Range Arena tasks, which is
+signiﬁcantly better than the standard transformer’s average accuracy of 58.70%.
+1
+Introduction
+Transformers [66] have achieved state-of-the-art performance in sequence processing tasks, including
+machine translation and language modeling [66, 2, 17, 4, 71, 18, 10]. Also, transformers can
+effectively transfer knowledge from a pre-trained model to tasks with limited supervision [50, 51, 18,
+74, 39]. Transformers rely on the attention mechanism and particularly self-attention [13, 45, 36], an
+inductive bias that connects each token in the input through a relevance weighted basis of every other
+token, as a fundamental building block for their modeling [5, 66, 30]. Moreover, it has been argued
+that the ﬂexibility in capturing diverse syntactic and semantic relationships [63, 67, 16, 68, 26] and
+the capacity of the attention mechanism [63] are critical components for the success of transformers.
+∗Co-ﬁrst author
+†Please correspond to: wangbaonj@gmail.com or chenlong@math.uci.edu
+Preprint. Under review.
+arXiv:2108.02347v1  [cs.LG]  5 Aug 2021
+
+1.1
+Self-attention
+The self-attention mechanism is used to learn long-range dependencies while enabling parallel
+processing of the input sequence. For a given input sequence X := [x1, x2, · · · , xN]⊤∈RN×Dx of
+N feature vectors that have been encoded in a Dx-dimensional vector space, self-attention transforms
+X into an output sequence ˆV in the following two steps:
+Step 1. Project the input sequence X into three matrices via the following linear transformations
+Q = XW ⊤
+Q ; K = XW ⊤
+K ; V = XW ⊤
+V ,
+where WQ, WK ∈RD×Dx, and WV ∈RDv×Dx are the weight matrices. We denote
+Q := [q1, · · · , qN]⊤, K := [k1, · · · , kN]⊤, and V := [v1, · · · , vN]⊤, where the vectors
+qi, ki, vi for i = 1, · · · , N are the query, key, and value vectors, respectively.
+Step 2. For each query vector qi for i = 1, · · · , N, we compute the output vector ˆvi as follows
+ˆvi =
+N
+X
+j=1
+softmax
+q⊤
+i kj
+√
+D
+
+vj, ⇐⇒ˆV = softmax
+QK⊤
+√
+D
+
+V := AV ,
+(1)
+where the softmax function is applied to each row of the matrix (QK⊤)/
+√
+D.
+For long sequences, the computational time and memory footprint of transformers are dominated
+by (1). It is evident that the memory cost is O(N 2) to store the attention matrix A. Also, the
+computational complexities of computing the matrix-matrix products QK⊤and AV are both O(N 2).
+These limitations impede the application of transformers to many important settings that involve very
+long sequences [38, 28, 46]. When applying self-attention for long sequence modeling, we have
+to limit the context window to a reasonable size to make it computationally feasible, limiting the
+effectiveness of learning long-term dependencies. Efﬁcient transformer models have been proposed,
+including leveraging sparse and low-rank attention. Many of the existing efﬁcient transformers gain
+computational and memory efﬁciency at the cost of signiﬁcant accuracy degradation.
+1.2
+Contribution
+Leveraging the idea of the fast multipole method (FMM) [21], we propose a class of efﬁcient and
+ﬂexible transformer, namely FMMformers, to boost the performance of efﬁcient transformers. At the
+core of FMMformers is to replace the self-attention ˆV = AV in (1) with the following matrix-matrix
+product
+ˆV := (D + L)V ,
+(2)
+where D is a banded matrix with bandwidth k ≪N and L is a low-rank matrix of rank r ≪N.
+In practice, we normalize matrix D + L such that the sum of each row is 1; for the sake of
+presentation, we ignore this normalization step below. Both DV and LV can be computed with
+linear computational and memory complexity; they model the near-ﬁeld and far-ﬁeld attention,
+respectively. FMMformers are ﬂexible in designing the sparse banded matrix and the low-rank matrix
+for modeling near-ﬁeld and far-ﬁeld attention. In particular, we can control the bandwidth of the
+banded matrix D and the rank of the low-rank matrix L for expressivity and efﬁciency tradeoff.
+In addition to the efﬁciency and ﬂexibility, FMMformers gain signiﬁcant accuracy improvement
+over linear transformers and can even outperform the standard transformer in terms of accuracy. We
+illustrate the idea of FMMformers in Figure 1: Instead of modeling the full attention by a dense
+unstructured matrix, we employ a sparse banded matrix to model the near-ﬁeld attention and several
+rank one matrices to model the far-ﬁeld attention.
+1.3
+Organization
+We structure this paper as follows: In Section 2, we brieﬂy review the celebrated FMM algorithm
+and establish the connection between FMM and self-attention. In Section 3, we present a practical
+implementation of FMMformers that leverages existing techniques for low-rank matrix approximation.
+We validate and empirically analyze the efﬁciency and accuracy of FMMformers in Sections 4. We
+discuss related works in Section 5. The paper ends up with concluding remarks. Technical proofs and
+more experimental details are provided in the Appendix.
+2
+
+⇡
++
++
+Full 
+attention
+Near-field
+attention
+Far-field 
+attention
++
++
+. . .
+(
+(
+Figure 1: Left-hand side: we visualize a randomly selected full attention map (the matrix A in (1))
+from the standard transformer trained for the CIFAR10 image classiﬁcation task in the Long Range
+Arena (LRA) benchmark. Right-hand side: we illustrate how this attention map can be decomposed
+into near-ﬁeld and far-ﬁeld attention, which are modeled by a sparse banded matrix and the sum of
+several rank one matrices in our FMMformer, respectively.
+2
+Fast Multipole Method and Self-attention Mechanism
+2.1
+Fast multipole method vs. sparse and low-rank matrix approximation
+FMM is a numerical method that was originally developed to speed up the calculation of long-
+range forces in the n-body problem [21] and has been regarded as one of the top 10 algorithms in
+scientiﬁc computing in the 20th century [15]. The key idea is that the far-ﬁeld interaction can be
+well approximated by separable low-rank matrices while the near-ﬁeld interaction can be calculated
+directly. We use the following simple example to illustrate mathematical reasoning. Without
+ambiguity, we reuse notations in the previous section and assume:
+(A1) A(i, j) = g(|qi −kj|) depends on the distance of two vectors qi and kj, where A(i, j) is the
+(i, j)-th entry of the matrix A ∈RN×N.
+(A2) The function g(s) is smooth for s̸ = 0.
+(A3) The function g satisﬁes g(st) = g(s)g(t).
+One noticeable example in the physical application is g(|qi −kj|) = 1/|qi −kj|2, for which the key
+vectors {kj} are the location of source particles and the query vectors {qi} are the location of the
+target points. Assumption (A3) is not essential, which is presented here for the convenience of proof
+and can be replaced by other separable forms, e.g., g(st) = g(s) + g(t). The near-ﬁeld and far-ﬁeld
+are deﬁned through the distance |qi −kj|.
+We now explain the low-rank approximation based on the well-separated condition. For the illustration
+purpose, we assume the index set {1, 2, . . . , N} is partitioned into two groups {T1, T2}.
+Deﬁnition 1. Group T1 is called well-separated from T2 if there exists a vector k∗and a number
+δ ∈(0, 1) such that
+|kj −k∗| ≤δ|qi −k∗|
+∀i ∈T1, j ∈T2.
+The vector k∗is a representative vector of {kj, j ∈T2}, e.g., the center of vectors in T2. For any
+qi, i ∈T1, it is far away from {kj, j ∈T2} and the far-ﬁeld interaction can be approximated well by
+a function of |qi −k∗|. For example, when calculating the gravitation of a galaxy from the Earth, we
+can simply treat the galaxy as one single point, although the galaxy may contain hundreds of millions
+of stars.
+For a matrix A and two index sets I and J, we use A(I, J) to denote the submatrix of A with the
+row index set I and the column index set J.
+Lemma 1. Let {T1, T2} be two well-separated index sets. Assume (A1)-(A3) hold. For any ε > 0,
+the sub-matrix A(T1, T2) can be approximated by a rank p matrix to a relative tolerance ε > 0 in the
+sense that: there exists rank p matrices U ∈R|T1|×p, V ∈R|T2|×p, with p ≥C| logδ ϵ|, such that
+|A(i, j) −(UV ⊤)(i, j)| ≤ϵ,
+∀i ∈T1, j ∈T2.
+The applicability of the analytic kernel function g was limited to partial differential equations or
+integral equations where Green’s function satisfying (A1)-(A3). In the application of machine
+learning, it is hard to verify (A1)-(A3). Instead, we use the deﬁnition of diagonal-plus-semi-separable
+matrices from the book [6, Deﬁnition 1.10]. We use MATLAB/Numpy notation tril(K, p) to denote
+the lower triangular matrix with zeros above the pth-subdiagonal of K and similar notation triu(K, p)
+for the upper triangular part.
+3
+
+Deﬁnition 2. [6, Deﬁnition 1.10] A matrix A ∈RN×N is called (p, q)-semi-separable if there exist
+matrices U, V ∈RN×p and W , Z ∈RN×q such that
+A = triu(UV ⊤, 0) + tril(W Z⊤, 1).
+It is called diagonal-plus-semi-separable if
+A = D + triu(UV ⊤, 1) + tril(W Z⊤, 1).
+with some diagonal matrix D.
+Deﬁnition 2 can be naturally extended to include a banded matrix D and sum of several low-rank ma-
+trices.
+Figure 2: A H-matrix based on
+a hierarchical decomposition of
+the index set. The red part is a
+tri-diagonal matrix and the green
+part can be written as sum of low
+rank matrices.
+One can verify the semi-separable property of matrix K by check-
+ing the decay of singular values of the matrix. As often used in
+low-rank approximation methods, the numerical rank or ε-rank of
+a matrix K, for a tolerance ε, is the number of singular values of
+K that are greater than ε∥K∥2.
+In the algebraic counterpart of FMM, the key observation is that
+off-diagonal matrices are semi-separable. Based on a hierarchical
+partition of the index set, a H-matrix [23] can be constructed;
+see Figure 2 for an illustration. Further compression leads to H2-
+matrix [22, 24] and the hierarchically semi-separable (HHS) ma-
+trix [11, 72]. Other variants include hierarchically block-separable
+(HBS) [41], and hierarchically off-diagonal low-rank (HODLR)
+[3] matrices, etc.
+In our application, we write the decomposition as
+A = D +
+r
+X
+l=1
+φl(Q)φ⊤
+l (K).
+In the query and key spaces, the vectors qi and kj may not be
+well-separated. Then nonlinear feature maps φl(·), l = 1, · · · , r
+to higher dimensions can be used to make the mapped datasets
+more separable.
+0.00
+0.03
+0.06
+0.09
+0.12
+0.15
+0.18
+0.21
+0.24
+0.27
+0
+80
+160
+240
+Index
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+1.4
+Singular Value
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0
+80
+160
+240
+Index
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+Singular Value
+0
+50
+100 150 200 250
+Rank
+0
+200
+400
+600
+800
+Count
+0
+50
+100
+150
+200
+Rank
+0
+200
+400
+600
+800
+Count
+0 10 20 30 40 50 60 70 80 90
+Rank
+0
+200
+400
+600
+800
+Count
+0
+5 10 15 20 25 30 35 40
+Rank
+0
+200
+400
+600
+800
+Count
+Figure 3: First row: plot of two randomly selected attention matrices (left) and their singular values
+(right) from the transformer trained for WikiText-103 language modeling; see Section 4 for details.
+Second row: distributions of the rank of randomly selected 1000 attention matrices, from the same
+transformer, after removing a banded matrix D of bandwidth 0 (not remove anything from the matrix
+A), 5, 10, and 20 (from left to right). Matrix A −D is of low rank, and the rank becomes smaller in
+general when the bandwidth of D increases.
+2.2
+Sparse and low-rank patterns in attention maps
+In this section, we explore the sparse and low-rank structure of the attention matrix A. In particular,
+we consider the attention matrix A ∈R256×256 obtained from the standard transformer trained for
+WikiText-103 language modeling; see Section 4.3 for the experimental details. We randomly select
+4
+
+1000 different attention matrices, and we exclude a banded matrix D with bandwidth 5, 10, and 20
+from each of such matrices. Then, we perform singular value decomposition (SVD) to compute the
+rank of each matrix A −D, and we threshold the small singular values with a magnitude of 10−6.
+Figure 3 (top row) plots two randomly selected self-attention matrices and the distribution of the
+rank of the matrix A −D. It is clear that matrix A has only a few large singular values and all
+other singular values are very small. Moreover, matrix A −D is of low rank, and the rank becomes
+smaller in general when the bandwidth of D increases, which is consistent with the assumptions in
+Section 2.1, motivating FMMformers.
+3
+FMMformer: Practical Near-ﬁeld and Far-ﬁeld Attention
+In this section, we present practical algorithms for implementing the proposed FMMformer deﬁned
+by (2). In particular, we present fast algorithms for computing the near-ﬁeld attention DV and the
+far-ﬁeld attention LV .
+3.1
+Banded matrix modeling of near-ﬁeld attention
+We model the near-ﬁeld attention with the following banded matrix
+D = softmax
+
+bandk
+QK⊤
+√
+D
+
+,
+(3)
+where the operator bandk(∗) represents taking only the banded part of the matrix ∗with a bandwidth
+k (k ≪N). In practice, there is no need to calculate the matrix product QK⊤. Instead, we only
+need to calculate the products of the vectors that correspond to the nonzero entries of the banded
+matrix bandk(QK⊤/
+√
+D). Note that for long sequences, both the time and memory complexity of
+computing (3) are O(N).
+3.2
+Low-rank matrix modeling of far-ﬁeld attention
+We consider practical and efﬁcient low-rank matrix modeling of the far-ﬁeld attention LV in (1). In
+principle, any existing off-the-shelf low-rank attention can be integrated into FMMformer to model
+the far-ﬁeld attention. In particular, we model the far-ﬁeld attention leveraging the kernel trick used
+in [29, 14, 54], which is ﬂexible in selecting different kernels to modulate the rank of the far-ﬁeld
+attention component.
+3.2.1
+Low-rank attention via kernelization
+Suppose we model the far-ﬁeld attention using a rank r matrix L ∈RN×N, which can be written as
+the sum of r rank one matrices, i.e.,
+L = a1b⊤
+1 + a2b⊤
+2 + · · · + arb⊤
+r ,
+(4)
+where a1, a2, · · · , ar; b1, b2, · · · , br ∈RN. Note that
+LV = (a1b⊤
+1 + a2b⊤
+2 + · · · + arb⊤
+r )V = a1(b⊤
+1 V ) + a2(b⊤
+2 V ) + · · · + ar(b⊤
+r V ),
+(5)
+which indicates that we can compute LV with O(N) time complexity using the fact that LV =
+a1(b⊤
+1 V ) + a2(b⊤
+2 V ) + · · · + ar(b⊤
+r V ). Also, we only need to store the vectors u1, u2, · · · , ur;
+v1, v2, · · · , vr ∈RN, resulting in linear complexity in memory footprint.
+We borrow the idea of kernelization from the linear transformer [29] for practical implementation
+of (5). In particular, the authors in [29] generalize the softmax function in (1) to a general kernel
+function k(qi, kj), i.e.,
+ˆvi =
+PN
+j=1 exp(qi, kj)vj
+PN
+j=1 exp(qi, kj)
+|
+{z
+}
+self-attention
+3 =⇒ˆvi =
+PN
+j=1 k(qi, kj)vj
+PN
+j=1 k(qi, kj)
+|
+{z
+}
+generalized self-attention
+.
+(6)
+Under certain assumptions in [42], we can linearize the generalized self-attention in (6) as follows,
+ˆvi =
+PN
+j=1 k(qi, kj)vj
+PN
+j=1 k(qi, kj)
+=
+PN
+j=1 φ(qi)⊤φ(kj)vj
+PN
+j=1 φ(qi)⊤φ(kj)
+=
+φ(qi)⊤PN
+j=1 φ(kj)v⊤
+j
+φ(qi)⊤PN
+j=1 φ(kj)
+,
+(7)
+3Here, exp(qi, kj) := exp(q⊤
+i kj/
+√
+D).
+5
+
+where φ(·) is a feature map function. Note that (7) can be regarded as a rank one approximation of
+self-attention. We can rewrite (7) into the following compact form
+ˆV = φ(Q)(φ(K)⊤V )
+φ(Q)φ(K)⊤
+.
+(8)
+To generalize (7) to the rank r approximation, we select a set of linearly independent feature maps
+{φl(·)}r
+l=1. Together with the sparse banded matrix modeling of the near-ﬁeld attention, we propose
+the following efﬁcient attention model for the FMMformer
+ˆV = DV +
+r
+X
+l=1
+φl(Q)(φl(K)⊤V )
+φl(Q)φl(K)⊤
+.
+(9)
+It is evident that both computational time and memory complexity are linear in computing (9).
+Our design is ﬂexible to selecting feature maps and the sparse banded matrix, which the users can
+customize. Moreover, causal masking can be implemented easily by truncating the sum from 1 to i in
+(7) together with masking out the corresponding part of the banded matrix D.
+Proposition 1. Let φl(x) ∈RN (l = 1, 2, · · · , r and r ≪N) for x ∈Rn. If {φl(x)}r
+l=1 are
+linearly independent at x, then the following matrix L(x) ∈RN×N has rank r,
+L(x) := φ1(x)φ1(x)⊤+ φ2(x)φ2(x)⊤+ · · · + φr(x)φr(x)⊤.
+(10)
+Feature map selection.
+The feature map selection is crucial for the success of far-ﬁeld attention
+modeling. In this work, we adopt the existing successful feature map φ1(x) := elu(x)+1 used in the
+linear transformer [29] together with φ2(x) := elu(−x) + 1, which is a straightforward modiﬁcation
+of φ1(x). Moreover, we consider the third feature map φ3(x) := tanh(x). It is easy to check that
+φ1(x), φ2(x), and φ3(x) are linearly independent for almost all x. We leave how to design a set of
+feature maps to optimize the far-ﬁeld attention modeling as future work.
+3.3
+Blending of near-ﬁeld and far-ﬁeld attention
+Based on our experiments, adding a learnable weight in front of each attention component beneﬁts
+training and generalization. As such, we propose the following scheme to blend the near-ﬁeld
+attention and far-ﬁeld attention
+ˆV := (w1D + w2L)V ,
+(11)
+where w1 and w2 are two learnable weights, and we enforce their positivity via a sigmoid map.
+4
+Experimental Results
+In this section, we numerically verify the efﬁciency of FMMformers and empirically analyze the
+effects of near-ﬁeld and far-ﬁeld attention on various benchmarks, including synthetic sequence copy
+(Section 4.1), Long Range Arena (LRA) (Section 4.2), and language modeling (Section 4.3). We
+aim to show that: (i) FMMformers are efﬁcient in both computational time and memory footprint.
+(ii) Multiple kernels beneﬁt learning of the far-ﬁeld attention. (iii) Blending near-ﬁeld attention with
+far-ﬁeld attention can boost the performance of linear transformers. Throughout this section, we
+compare FMMformers with linear transformers (linear, r = 1 in (10)), standard softmax transformers
+(softmax), and softmax transformers that use a banded attention matrix of bandwidth k (bandk). All
+experiments are conducted on a server with 4 NVIDIA 3090TI GPUs.
+4.1
+Synthetic sequence copy task
+We ﬁrst consider a synthetic copy task with various sequence lengths, including 128, 256, and 512.
+In this task, the model has to duplicate a sequence of symbols. Each training and test sample is
+a sequence of maximum length 128/256/512 with ten different symbols separated by a dedicated
+separator symbol. We train all transformers for this task using the same setting as in [29].
+Boosting performance of linear transformers with near-ﬁeld attention.
+We ﬁrst compare FMM-
+formers, obtained by blending the linear transformer with a banded attention matrix of bandwidths
+10, 20, and 30, respectively. Figure 4 shows that for shorter sequences of length 128, all transformers
+reach similar loss; the standard softmax transformer converges much faster than the linear transformer
+while blending the linear transformers with near-ﬁeld attention can improve training. Moreover, the
+beneﬁts of near-ﬁeld attention become more signiﬁcant as the sequence length increases.
+6
+
+0
+2000 4000 6000 8000 10000
+Gradient steps
+10-4
+10-3
+10-2
+10-1
+100
+Cross entropy loss
+0
+2000 4000 6000 8000 10000
+Gradient steps
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Cross entropy loss
+0
+2000 4000 6000 8000 10000
+Gradient steps
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Cross entropy loss
+softmax
+linear
+linear + band10
+linear + band20
+linear + band30
+Figure 4: Convergence comparison of softmax, linear, and the blend of linear transformer with a
+banded matrix on a sequence duplication task with different sequence lengths (left: 128, middle: 256,
+right: 512). Adding near-ﬁeld attention into linear attention consistently improves the training for
+different sequence lengths.
+0
+2000 4000 6000 8000 10000
+Gradient steps
+10-4
+10-3
+10-2
+10-1
+100
+Cross entropy loss
+0
+2000 4000 6000 8000 10000
+Gradient steps
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Cross entropy loss
+0
+2000 4000 6000 8000 10000
+Gradient steps
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Cross entropy loss
+softmax
+linear
+rank 2
+rank 3
+Figure 5: Convergence comparison of softmax, linear, and different low-rank attention on a sequence
+duplication task with different sequence lengths (left: 128, middle: 256, right: 512). Attention with a
+higher rank improves training for different sequence lengths.
+Enhancing far-ﬁeld attention with multi-kernels.
+After observing that the linear transformer
+performs poorly as the sequence length increases, we consider augmenting the linear transformer
+with multiple feature maps; in particular, we consider the three feature maps mentioned above, i.e.,
+φ1(x) = elu(x) + 1, φ2(x) = elu(−x) + 1, and φ3(x) = tanh(x). Figure 5 compares different
+transformers on different sequence lengths, where rank 2 consists of the feature maps φ1(x) and
+φ2(x), and rank 3 consists of all three feature maps. These results show that multiple kernels can
+improve the learning of far-ﬁeld attention.
+Computational and memory complexity.
+In this part, we compare different transformers in
+computational time and memory cost. Following [29], we compute the attention and gradient for
+input sequences with different lengths N ∈{29, 210, · · · , 216} and measure the peak allocated GPU
+memory and the required time for each transformer model. We conduct this experiment on an
+NVIDIA 3090TI with 24GB memory, and we report the time and memory cost per sample in the
+same way as in [29]. Figure 6 contrasts the time (left) and memory (right) costs of different models.
+4.2
+Long Range Arena (LRA) Benchmark
+In this experiment, we evaluate our model on tasks that involve longer sequence lengths in the
+Long Range Arena benchmark [61]. We show that the FMMformer outperforms the baseline linear
+29
+210
+211
+212
+213
+214
+215
+216
+Sequence Length
+100
+101
+102
+103
+Time (millisecond)
+29
+210
+211
+212
+213
+214
+215
+216
+Sequence Length
+101
+102
+103
+104
+GPU Memory (MB)
+softmax
+linear
+rank 2
+rank 3
+rank 3 + band30
+Figure 6: Comparison of the computational time and the peak memory cost of a forward/backward
+pass for standard softmax transformer, linear transformer, rank 2 linear transformer, rank 3 linear
+transformer, and the blend of rank 3 linear transformer with a banded attention matrix of bandwidth
+30. All transformers are of linear complexity in time and memory except the softmax transformer.
+7
+
+Model
+ListOps (2K)
+Text (4K)
+Retrieval (4K)
+Image (1K)
+Pathﬁnder (1K)
+Avg
+Softmax [66]
+37.10 (37.10)
+64.17 (65.02)
+80.71 (79.35)
+39.06 (38.20)
+72.48 (74.16)
+58.70 (58.77)
+Linear [29]
+18.30
+64.22
+81.37
+38.29
+71.17
+54.67
+Band5
+32.16
+66.31
+79.41
+43.33
+67.44
+57.73
+FMMformer (1-kernel + Band5)
+33.22
+66.52
+81.50
+45.01
+71.29
+59.51
+FMMformer (2-kernel + Band5)
+36.74
+67.84
+81.88
+45.10
+72.12
+60.74
+Table 1: Results on the LRA benchmark. We report the test classiﬁcation accuracy for each task and
+average accuracy across all tasks. The FMMformer outperforms the linear transformer and attains
+similar or better results than the standard transformer. Across tasks, the FMMformer achieves the best
+average accuracy. Also, the FMMformer with 2 kernels enhances the performance of the FMMformer
+with 1 kernel. The numbers in the parenthesis are from the paper [73]. Note that we use near-ﬁeld
+attentions of bandwidth 5 for all FMMformers reported here, and Band5 are softmax transformers
+with a banded attention matrix of bandwidth 5.
+transformer and standard softmax transformer [66], justifying the advantage of the FMMformer in
+capturing long-term dependency. We provide model and training details in the Appendix.
+Datasets and metrics. We consider all ﬁve tasks in the LRA benchmark, including Listops [44],
+byte-level IMDb reviews text classiﬁcation [40], byte-level document retrieval [49], CIFAR-10 image
+classiﬁcation on sequences of pixels [33], and Pathﬁnder [37]. These tasks involve long sequences of
+length 2K, 4K, 4K, 1K, and 1K, respectively. We follow the setup/evaluation protocol in [61] and
+report the test accuracy for individual task and the average result across all tasks.
+Results. We summarize our results in Table 1. Like in the copy task, we observe that adding near-ﬁeld
+attention modeled by banded attention matrices improves the performance of linear transformers.
+More interestingly, using bandwidth 5 already yields good results across all LRA tasks while
+signiﬁcantly reducing the computational and memory cost of calculating the attention matrix. For
+example, in the byte-level document retrieval [49] task, a banded matrix with bandwidth 5 only
+accounts for 0.125% of the corresponding full attention matrix. The FMMformer with 1 kernel
+(blending a banded matrix of bandwidth 5 with the linear transformer using feature map φ1(x))
+outperforms the linear transformer and yields similar or better results than the standard softmax
+transformer in all tasks. Furthermore, the FMMformer with 2 kernels (blending a banded attention
+matrix of bandwidth 5 with the linear transformer using feature maps φ1(x) and φ2(x)) further
+improves the FMMformer with 1 kernel, justifying the need of better low-rank approximation for
+the far-ﬁeld attention. Across tasks, the FMMformer obtains the best average accuracy. Also, it is
+worth noting that tasks in the LRA benchmark cover different data modalities include text and images.
+Good performance of the FMMformer on these tasks demonstrates that the advantages of our model
+over the linear and standard transformers are consistent across data modalities.
+4.3
+Language Modeling on WikiText-103
+Experiments on the copy task in Section 4.1 illustrate the effect of combining near-ﬁeld and far-ﬁeld
+attention. Results on the LRA benchmark in Section 4.2 show the ability of our FMMformer to
+capture very long-term dependency and extend to different data modalities. Now our goal is to
+conﬁrm the advantage of the FMMformer on a large-scale application. We consider the word-level
+language modeling task on WikiText-103 [43].
+Datasets and metrics. WikiText-103 consists of articles from Wikipedia and is a dataset with long
+contextual dependencies. The training set is made up of about 28K articles containing 103M running
+words; this corresponds to text blocks of about 3600 words. The validation and test sets are composed
+of 218K and 246K running words, respectively. Each of them contains 60 articles and about 268K
+words. Our experiment follows the standard setting [43, 54] and split the training data into L-word
+independent long segments. For evaluation, we use a batch size of 1, and go through the text sequence
+with a sliding window of size L. We consider only the last position for computing perplexity (PPL)
+except in the ﬁrst segment, where all positions are evaluated as in [2, 54].
+Results. Table 2 shows the validation and test perplexity of our models versus the linear and standard
+softmax transformer on WikiText-103. Consistent with previous experiments, the FMMformer
+outperforms the linear transformer. The standard softmax transformer obtains the best results in this
+task, but the gap between the FMMformer and the standard transformer is reduced when a larger
+bandwidth is used for near-ﬁeld attention in the FMMformer. This is justiﬁed by the improvement
+in terms of PPL of the FMMformer with a near-ﬁeld attention of bandwidth 20 compared to the
+FMMformer with a near-ﬁeld attention of bandwidth 5. Also, FMMformer with 2 kernels (φ1(x)
+and φ2(x)) still improves over FMMformer with 1 kernel (φ1(x)). Consider the linear complexity
+8
+
+Method
+Valid PPL
+Test PPL
+Softmax [66]
+33.15
+34.29
+Linear [29]
+37.27
+38.40
+Band5
+43.77
+44.76
+Band20
+38.18
+39.19
+FMMformer (1-kernel + Band5)
+36.27
+37.29
+FMMformer (1-kernel + Band20)
+35.41
+36.43
+FMMformer (2-kernel + Band20)
+35.10
+36.11
+Table 2: WikiText-103 language model perplexities of FMMformers compared to the baselines. The
+number of parameters (40 M) is almost the same for all models, up to the small difference introduced
+by additional weights on the far-ﬁeld attention in FMMformers. FMMformers outperform linear
+transformers [29]. The performance gap compared to softmax transformers is reduced when using a
+larger bandwidth in near-ﬁeld attention and more kernels in far-ﬁeld attention. Note that Band5 and
+Band20 are softmax transformers with a banded attention matrix of bandwidth 5 and 20, respectively.
+of computational time and memory advantage of FMMformers, the small performance gap of
+FMMformers to standard softmax transformers can potentially be overcome by using the near-ﬁeld
+attention of larger bandwidth and employing more kernels to better capture the far-ﬁeld attention.
+5
+Related works.
+Low-rank transformers.
+Low-rank approximation of the self-attention matrix A has been a
+popular method in reducing the quadratic computational and memory complexity of transformers
+to linear. Linearized attention that leverages kernelization tricks can be considered as the rank one
+approximation of the self-attention matrix [70, 29, 14, 56]; the choice of the feature map function
+is crucial for the success of linearized attention. Fast weight memories [55] have been used to
+improve memory capacity of linearized attention [54]. The Nystr¨om method has also been leveraged
+for developing efﬁcient attention with linear computational complexity [73]. Many other low-rank
+attention models exist, e.g., [9, 52, 57, 47]. FMMformers employ low-rank attention to model far-ﬁeld
+attention; in principle, the merits of existing low-rank attention can be integrated into FMMformers.
+Sparse transformers.
+Attention matrices have been enforced with different sparsity patterns to
+gain efﬁciency, including ﬁxed sparsity patterns [48, 46, 8, 1, 75], a combination of different sparsity
+patterns [12, 27], and data-dependent/learnable sparsity patterns [38, 70, 59, 60, 32, 53, 69]. Informer
+[76] is another efﬁcient attention scheme using a sparse query. Note that the existing sparsity pattern
+can be very complicated, while we adopt a sparse banded matrix to model the near-ﬁeld attention.
+Other efﬁcient transformers.
+Reformer reduces the computational cost of self-attention to
+O(N log N) via locality-sensitive hashing [32]. Linformer [70] and Longformer [8] obtain the
+linear complexity using random projection and local window attention, respectively. FNet [35]
+replaces the expensive attention with a simple Fourier transformer-based token mixing scheme. The
+lambda layer [7] also belongs to efﬁcient attention. See [62] for a recent review on efﬁcient attention.
+Sparse and low-rank interpretation of FMM.
+The fast multipole method is introduced by Green-
+gard and Rokhlin [21] for the efﬁcient computation of gravitational/electrostatic potentials and ﬁelds.
+Applications of FMM to machine learning can be found in [20, 34, 65]. FMM can be generalized alge-
+braically for efﬁcient computation of the dense matrix-vector product. Algebraic counterpart of FMM
+include H-matrix [23], H2-matrix [22, 24], hierarchically semi-separable (HSS) [11, 72], hierarchi-
+cally block-separable (HBS) [41], and hierarchically off-diagonal low-rank (HODLR) [3] matrices.
+The common feature is to compress the off-diagonal sub-matrices by low-rank approximations.
+6
+Concluding Remarks
+In this paper, we proposed FMMformers, a class of efﬁcient and ﬂexible transformers with linear
+time and memory complexity, inspired by the fast multipole method. In FMMformers, we decompose
+the full attention into near-ﬁeld and far-ﬁeld attention; we model the near-ﬁeld attention with a sparse
+banded matrix and model the far-ﬁeld attention using a low-rank matrix leveraging ideas of the linear
+transformer [29]. We validate the efﬁciency of FMMformers on various benchmark tasks, including
+synthetic sequence copy, LRA benchmark, and WikiText-103 language modeling. Our numerical
+9
+
+results show that FMMformers consistently outperform the linear transformer on all benchmarks
+and outperform the standard softmax transformer on the LRA tasks. In our work, we select linearly
+independent feature maps to enhance the learning of far-ﬁeld attention. It is natural to ask how to
+design a set of feature maps to optimize the performance of FMMformers? Furthermore, we leave
+the application of FMMformers for improving the vision transformer [19, 64] as future work.
+10
+
+References
+[1] Joshua Ainslie, Santiago Ontanon, Chris Alberti, Vaclav Cvicek, Zachary Fisher, Philip Pham,
+Anirudh Ravula, Sumit Sanghai, Qifan Wang, and Li Yang. ETC: Encoding long and structured
+inputs in transformers. In Proceedings of the 2020 Conference on Empirical Methods in Natural
+Language Processing (EMNLP), pages 268–284, Online, November 2020. Association for
+Computational Linguistics.
+[2] Rami Al-Rfou, Dokook Choe, Noah Constant, Mandy Guo, and Llion Jones. Character-level
+language modeling with deeper self-attention. In Proceedings of the AAAI Conference on
+Artiﬁcial Intelligence, volume 33, pages 3159–3166, 2019.
+[3] Sivaram Ambikasaran and Eric Darve. An O(n log n) fast direct solver for partial hierarchically
+semi-separable matrices. Journal of Scientiﬁc Computing, 57(3):477–501, 2013.
+[4] Alexei Baevski and Michael Auli. Adaptive input representations for neural language modeling.
+In International Conference on Learning Representations, 2019.
+[5] Dzmitry Bahdanau, Kyunghyun Cho, and Yoshua Bengio. Neural machine translation by jointly
+learning to align and translate. arXiv preprint arXiv:1409.0473, 2014.
+[6] Mario Bebendorf. Hierarchical Matrices. Springer, 2008.
+[7] Irwan Bello. Lambdanetworks: Modeling long-range interactions without attention. In Interna-
+tional Conference on Learning Representations, 2021.
+[8] Iz Beltagy, Matthew E. Peters, and Arman Cohan. Longformer: The long-document transformer.
+arXiv preprint arXiv:2004.05150, 2020.
+[9] Guy Blanc and Steffen Rendle. Adaptive sampled softmax with kernel based sampling. In
+Jennifer Dy and Andreas Krause, editors, Proceedings of the 35th International Conference on
+Machine Learning, volume 80 of Proceedings of Machine Learning Research, pages 590–599.
+PMLR, 10–15 Jul 2018.
+[10] Tom Brown, Benjamin Mann, Nick Ryder, Melanie Subbiah, Jared D Kaplan, Prafulla Dhariwal,
+Arvind Neelakantan, Pranav Shyam, Girish Sastry, Amanda Askell, Sandhini Agarwal, Ariel
+Herbert-Voss, Gretchen Krueger, Tom Henighan, Rewon Child, Aditya Ramesh, Daniel Ziegler,
+Jeffrey Wu, Clemens Winter, Chris Hesse, Mark Chen, Eric Sigler, Mateusz Litwin, Scott
+Gray, Benjamin Chess, Jack Clark, Christopher Berner, Sam McCandlish, Alec Radford, Ilya
+Sutskever, and Dario Amodei. Language models are few-shot learners. In H. Larochelle,
+M. Ranzato, R. Hadsell, M. F. Balcan, and H. Lin, editors, Advances in Neural Information
+Processing Systems, volume 33, pages 1877–1901. Curran Associates, Inc., 2020.
+[11] Shiv Chandrasekaran, Ming Gu, and Timothy Pals. A fast ULV decomposition solver for hierar-
+chically semiseparable representations. SIAM Journal on Matrix Analysis and Applications,
+28(3):603–622, 2006.
+[12] Rewon Child, Scott Gray, Alec Radford, and Ilya Sutskever. Generating long sequences with
+sparse transformers. arXiv preprint arXiv:1904.10509, 2019.
+[13] Kyunghyun Cho, Bart van Merri¨enboer, Caglar Gulcehre, Dzmitry Bahdanau, Fethi Bougares,
+Holger Schwenk, and Yoshua Bengio. Learning phrase representations using RNN encoder–
+decoder for statistical machine translation. In Proceedings of the 2014 Conference on Empirical
+Methods in Natural Language Processing (EMNLP), pages 1724–1734, Doha, Qatar, October
+2014. Association for Computational Linguistics.
+[14] Krzysztof Choromanski, Valerii Likhosherstov, David Dohan, Xingyou Song, Andreea Gane,
+Tam´as Sarl´os, Peter Hawkins, Jared Davis, Afroz Mohiuddin, Lukasz Kaiser, David Belanger,
+Lucy Colwell, and Adrian Weller. Rethinking attention with performers. In International
+Conference on Learning Representations, ICLR 2021, 2021.
+[15] Barry A Cipra. The best of the 20th century: Editors name top 10 algorithms. SIAM news,
+33(4):1–2, 2000.
+11
+
+[16] Kevin Clark, Urvashi Khandelwal, Omer Levy, and Christopher D. Manning. What does
+BERT look at? an analysis of BERT’s attention. In Proceedings of the 2019 ACL Workshop
+BlackboxNLP: Analyzing and Interpreting Neural Networks for NLP, pages 276–286, Florence,
+Italy, August 2019. Association for Computational Linguistics.
+[17] Zihang Dai, Zhilin Yang, Yiming Yang, Jaime Carbonell, Quoc Le, and Ruslan Salakhutdinov.
+Transformer-XL: Attentive language models beyond a ﬁxed-length context. In Proceedings of
+the 57th Annual Meeting of the Association for Computational Linguistics, pages 2978–2988,
+Florence, Italy, July 2019. Association for Computational Linguistics.
+[18] Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. BERT: Pre-training of
+deep bidirectional transformers for language understanding. In Proceedings of the 2019 Confer-
+ence of the North American Chapter of the Association for Computational Linguistics: Human
+Language Technologies, Volume 1 (Long and Short Papers), pages 4171–4186, Minneapolis,
+Minnesota, June 2019. Association for Computational Linguistics.
+[19] Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov, Dirk Weissenborn, Xiaohua Zhai,
+Thomas Unterthiner, Mostafa Dehghani, Matthias Minderer, Georg Heigold, Sylvain Gelly, et al.
+An image is worth 16x16 words: Transformers for image recognition at scale. arXiv preprint
+arXiv:2010.11929, 2020.
+[20] Alexander G Gray and Andrew W Moore. N-body’problems in statistical learning. Advances in
+neural information processing systems, pages 521–527, 2001.
+[21] Leslie Greengard and Vladimir Rokhlin. A fast algorithm for particle simulations. Journal of
+computational physics, 73(2):325–348, 1987.
+[22] W. Hackbusch, B. Khoromskij, and S. A. Sauter. On H2-matrices. In Hans-Joachim Bungartz,
+Ronald H. W. Hoppe, and Christoph Zenger, editors, Lectures on Applied Mathematics, pages
+9–29, Berlin, Heidelberg, 2000. Springer Berlin Heidelberg.
+[23] Wolfgang Hackbusch. A sparse matrix arithmetic based on H-matrices. part i: Introduction to
+H-matrices. Computing, 62(2):89–108, 1999.
+[24] Wolfgang Hackbusch and Steffen B¨orm. Data-sparse approximation by adaptive H2-matrices.
+Computing, 69(1):1–35, 2002.
+[25] Stephen Jos´e Hanson. A stochastic version of the delta rule. Physica D: Nonlinear Phenomena,
+42(1-3):265–272, 1990.
+[26] John Hewitt and Percy Liang. Designing and interpreting probes with control tasks. In Proceed-
+ings of the 2019 Conference on Empirical Methods in Natural Language Processing and the
+9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP), pages
+2733–2743, Hong Kong, China, November 2019. Association for Computational Linguistics.
+[27] Jonathan Ho, Nal Kalchbrenner, Dirk Weissenborn, and Tim Salimans. Axial attention in
+multidimensional transformers. arXiv preprint arXiv:1912.12180, 2019.
+[28] Cheng-Zhi Anna Huang, Ashish Vaswani, Jakob Uszkoreit, Ian Simon, Curtis Hawthorne,
+Noam Shazeer, Andrew M Dai, Matthew D Hoffman, Monica Dinculescu, and Douglas Eck.
+Music transformer: Generating music with long-term structure. In International Conference on
+Learning Representations, 2018.
+[29] Angelos Katharopoulos, Apoorv Vyas, Nikolaos Pappas, and Franc¸ois Fleuret. Transformers
+are RNNs: Fast autoregressive transformers with linear attention. In Hal Daum´e III and Aarti
+Singh, editors, Proceedings of the 37th International Conference on Machine Learning, volume
+119 of Proceedings of Machine Learning Research, pages 5156–5165. PMLR, 13–18 Jul 2020.
+[30] Yoon Kim, Carl Denton, Luong Hoang, and Alexander M Rush. Structured attention networks.
+arXiv preprint arXiv:1702.00887, 2017.
+[31] Diederick P Kingma and Jimmy Ba. Adam: A method for stochastic optimization. In Interna-
+tional Conference on Learning Representations (ICLR), 2015.
+12
+
+[32] Nikita Kitaev, Lukasz Kaiser, and Anselm Levskaya. Reformer: The efﬁcient transformer. In
+International Conference on Learning Representations, 2020.
+[33] Alex Krizhevsky, Geoffrey Hinton, et al. Learning multiple layers of features from tiny images.
+2009.
+[34] Dongryeol Lee, Richard Vuduc, and Alexander G Gray. A distributed kernel summation frame-
+work for general-dimension machine learning. In Proceedings of the 2012 SIAM International
+Conference on Data Mining, pages 391–402. SIAM, 2012.
+[35] James Lee-Thorp, Joshua Ainslie, Ilya Eckstein, and Santiago Ontanon. Fnet: Mixing tokens
+with fourier transforms. arXiv preprint arXiv:2105.03824, 2021.
+[36] Zhouhan Lin, Minwei Feng, C´ıcero Nogueira dos Santos, Mo Yu, Bing Xiang, Bowen Zhou,
+and Yoshua Bengio. A structured self-attentive sentence embedding. CoRR, abs/1703.03130,
+2017.
+[37] Drew Linsley, Junkyung Kim, Vijay Veerabadran, Charles Windolf, and Thomas Serre. Learning
+long-range spatial dependencies with horizontal gated recurrent units. In S. Bengio, H. Wallach,
+H. Larochelle, K. Grauman, N. Cesa-Bianchi, and R. Garnett, editors, Advances in Neural
+Information Processing Systems, volume 31. Curran Associates, Inc., 2018.
+[38] Peter J. Liu, Mohammad Saleh, Etienne Pot, Ben Goodrich, Ryan Sepassi, Lukasz Kaiser,
+and Noam Shazeer. Generating wikipedia by summarizing long sequences. In International
+Conference on Learning Representations, 2018.
+[39] Yinhan Liu, Myle Ott, Naman Goyal, Jingfei Du, Mandar Joshi, Danqi Chen, Omer Levy, Mike
+Lewis, Luke Zettlemoyer, and Veselin Stoyanov. Roberta: A robustly optimized bert pretraining
+approach. arXiv preprint arXiv:1907.11692, 2019.
+[40] Andrew L. Maas, Raymond E. Daly, Peter T. Pham, Dan Huang, Andrew Y. Ng, and Christopher
+Potts. Learning word vectors for sentiment analysis. In Proceedings of the 49th Annual Meeting
+of the Association for Computational Linguistics: Human Language Technologies, pages
+142–150, Portland, Oregon, USA, June 2011. Association for Computational Linguistics.
+[41] Per-Gunnar Martinsson and Vladimir Rokhlin. A fast direct solver for boundary integral
+equations in two dimensions. Journal of Computational Physics, 205(1):1–23, 2005.
+[42] James Mercer. Xvi. functions of positive and negative type, and their connection the theory
+of integral equations. Philosophical transactions of the royal society of London. Series A,
+containing papers of a mathematical or physical character, 209(441-458):415–446, 1909.
+[43] Stephen Merity, Caiming Xiong, James Bradbury, and Richard Socher. Pointer sentinel mixture
+models. In 5th International Conference on Learning Representations, ICLR 2017, Toulon,
+France, April 24-26, 2017, Conference Track Proceedings. OpenReview.net, 2017.
+[44] Nikita Nangia and Samuel Bowman. ListOps: A diagnostic dataset for latent tree learning.
+In Proceedings of the 2018 Conference of the North American Chapter of the Association for
+Computational Linguistics: Student Research Workshop, pages 92–99, New Orleans, Louisiana,
+USA, June 2018. Association for Computational Linguistics.
+[45] Ankur Parikh, Oscar T¨ackstr¨om, Dipanjan Das, and Jakob Uszkoreit. A decomposable attention
+model for natural language inference. In Proceedings of the 2016 Conference on Empirical
+Methods in Natural Language Processing, pages 2249–2255, Austin, Texas, November 2016.
+Association for Computational Linguistics.
+[46] Niki Parmar, Ashish Vaswani, Jakob Uszkoreit, Lukasz Kaiser, Noam Shazeer, Alexander Ku,
+and Dustin Tran. Image transformer. In Jennifer Dy and Andreas Krause, editors, Proceedings of
+the 35th International Conference on Machine Learning, volume 80 of Proceedings of Machine
+Learning Research, pages 4055–4064. PMLR, 10–15 Jul 2018.
+[47] Hao Peng, Nikolaos Pappas, Dani Yogatama, Roy Schwartz, Noah Smith, and Lingpeng Kong.
+Random feature attention. In International Conference on Learning Representations, 2021.
+13
+
+[48] Jiezhong Qiu, Hao Ma, Omer Levy, Scott Wen-tau Yih, Sinong Wang, and Jie Tang. Blockwise
+self-attention for long document understanding. arXiv preprint arXiv:1911.02972, 2019.
+[49] Dragomir R Radev, Pradeep Muthukrishnan, Vahed Qazvinian, and Amjad Abu-Jbara. The acl
+anthology network corpus. Language Resources and Evaluation, 47(4):919–944, 2013.
+[50] Alec Radford, Karthik Narasimhan, Tim Salimans, and Ilya Sutskever. Improving language
+understanding by generative pre-training. OpenAI report, 2018.
+[51] Alec Radford, Jeffrey Wu, Rewon Child, David Luan, Dario Amodei, and Ilya Sutskever.
+Language models are unsupervised multitask learners. OpenAI blog, 1(8):9, 2019.
+[52] Ankit Singh Rawat, Jiecao Chen, Felix Xinnan X Yu, Ananda Theertha Suresh, and San-
+jiv Kumar. Sampled softmax with random fourier features. In H. Wallach, H. Larochelle,
+A. Beygelzimer, F. d'Alch´e-Buc, E. Fox, and R. Garnett, editors, Advances in Neural Informa-
+tion Processing Systems, volume 32. Curran Associates, Inc., 2019.
+[53] Aurko Roy, Mohammad Saffar, Ashish Vaswani, and David Grangier. Efﬁcient content-based
+sparse attention with routing transformers. Transactions of the Association for Computational
+Linguistics, 9:53–68, 2021.
+[54] Imanol Schlag, Kazuki Irie, and J¨urgen Schmidhuber. Linear transformers are secretly fast
+weight memory systems. arXiv preprint arXiv:2102.11174, 2021.
+[55] Imanol Schlag, Tsendsuren Munkhdalai, and J¨urgen Schmidhuber. Learning associative in-
+ference using fast weight memory. In International Conference on Learning Representations,
+2021.
+[56] Zhuoran Shen, Mingyuan Zhang, Haiyu Zhao, Shuai Yi, and Hongsheng Li. Efﬁcient attention:
+Attention with linear complexities. In Proceedings of the IEEE/CVF Winter Conference on
+Applications of Computer Vision, pages 3531–3539, 2021.
+[57] Kyungwoo Song, Yohan Jung, Dongjun Kim, and Il-Chul Moon. Implicit kernel attention.
+arXiv preprint arXiv:2006.06147, 2021.
+[58] Nitish Srivastava, Geoffrey Hinton, Alex Krizhevsky, Ilya Sutskever, and Ruslan Salakhutdinov.
+Dropout: a simple way to prevent neural networks from overﬁtting. The journal of machine
+learning research, 15(1):1929–1958, 2014.
+[59] Yi Tay, Dara Bahri, Donald Metzler, Da-Cheng Juan, Zhe Zhao, and Che Zheng. Synthesizer:
+Rethinking self-attention in transformer models. arXiv preprint arXiv:2005.00743, 2020.
+[60] Yi Tay, Dara Bahri, Liu Yang, Donald Metzler, and Da-Cheng Juan. Sparse Sinkhorn attention.
+In Hal Daum´e III and Aarti Singh, editors, Proceedings of the 37th International Conference
+on Machine Learning, volume 119 of Proceedings of Machine Learning Research, pages
+9438–9447. PMLR, 13–18 Jul 2020.
+[61] Yi Tay, Mostafa Dehghani, Samira Abnar, Yikang Shen, Dara Bahri, Philip Pham, Jinfeng Rao,
+Liu Yang, Sebastian Ruder, and Donald Metzler. Long range arena : A benchmark for efﬁcient
+transformers. In International Conference on Learning Representations, 2021.
+[62] Yi Tay, Mostafa Dehghani, Dara Bahri, and Donald Metzler. Efﬁcient transformers: A survey.
+arXiv preprint arXiv:2009.06732, 2020.
+[63] Ian Tenney, Dipanjan Das, and Ellie Pavlick. BERT rediscovers the classical NLP pipeline.
+In Proceedings of the 57th Annual Meeting of the Association for Computational Linguistics,
+pages 4593–4601, Florence, Italy, July 2019. Association for Computational Linguistics.
+[64] Hugo Touvron, Matthieu Cord, Matthijs Douze, Francisco Massa, Alexandre Sablayrolles, and
+Herv´e J´egou. Training data-efﬁcient image transformers & distillation through attention. arXiv
+preprint arXiv:2012.12877, 2020.
+[65] Laurens Van Der Maaten. Accelerating t-sne using tree-based algorithms. The Journal of
+Machine Learning Research, 15(1):3221–3245, 2014.
+14
+
+[66] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez,
+Lukasz Kaiser, and Illia Polosukhin. Attention is all you need. In Advances in Neural Informa-
+tion Processing Systems, pages 5998–6008, 2017.
+[67] Jesse Vig and Yonatan Belinkov. Analyzing the structure of attention in a transformer language
+model. In Proceedings of the 2019 ACL Workshop BlackboxNLP: Analyzing and Interpret-
+ing Neural Networks for NLP, pages 63–76, Florence, Italy, August 2019. Association for
+Computational Linguistics.
+[68] Elena Voita, David Talbot, Fedor Moiseev, Rico Sennrich, and Ivan Titov. Analyzing multi-head
+self-attention: Specialized heads do the heavy lifting, the rest can be pruned. In Proceedings of
+the 57th Annual Meeting of the Association for Computational Linguistics, pages 5797–5808,
+Florence, Italy, July 2019. Association for Computational Linguistics.
+[69] Apoorv Vyas, Angelos Katharopoulos, and Franc¸ois Fleuret. Fast transformers with clustered
+attention. Advances in Neural Information Processing Systems, 33, 2020.
+[70] Sinong Wang, Belinda Z. Li, Madian Khabsa, Han Fang, and Hao Ma. Linformer: Self-attention
+with linear complexity. arXiv preprint arXiv:2006.05768, 2020.
+[71] Adina Williams, Nikita Nangia, and Samuel Bowman. A broad-coverage challenge corpus
+for sentence understanding through inference. In Proceedings of the 2018 Conference of the
+North American Chapter of the Association for Computational Linguistics: Human Language
+Technologies, Volume 1 (Long Papers), pages 1112–1122, New Orleans, Louisiana, June 2018.
+Association for Computational Linguistics.
+[72] Jianlin Xia, Shivkumar Chandrasekaran, Ming Gu, and Xiaoye S Li. Fast algorithms for
+hierarchically semiseparable matrices. Numerical Linear Algebra with Applications, 17(6):953–
+976, 2010.
+[73] Yunyang Xiong, Zhanpeng Zeng, Rudrasis Chakraborty, Mingxing Tan, Glenn Fung, Yin Li, and
+Vikas Singh. Nystr¨omformer: A Nystr¨om-based Algorithm for Approximating Self-Attention.
+2021.
+[74] Zhilin Yang, Zihang Dai, Yiming Yang, Jaime Carbonell, Ruslan Salakhutdinov, and Quoc V
+Le. Xlnet: Generalized autoregressive pretraining for language understanding. arXiv preprint
+arXiv:1906.08237, 2019.
+[75] Manzil Zaheer, Guru Guruganesh, Avinava Dubey, Joshua Ainslie, Chris Alberti, Santiago
+Ontanon, Philip Pham, Anirudh Ravula, Qifan Wang, Li Yang, and Amr Ahmed. Big bird:
+Transformers for longer sequences. arXiv preprint arXiv:2007.14062, 2021.
+[76] Haoyi Zhou, Shanghang Zhang, Jieqi Peng, Shuai Zhang, Jianxin Li, Hui Xiong, and Wancai
+Zhang. Informer: Beyond efﬁcient transformer for long sequence time-series forecasting. In
+The Thirty-Fifth AAAI Conference on Artiﬁcial Intelligence, AAAI 2021, page online. AAAI
+Press, 2021.
+15
+
+7
+Proof of Lemma 1
+Proof of Lemma 1. For simplicity, we consider the scalar case, i.e., qi, kj ∈R. The vector case can
+be handled by switching to the polar coordinate and expand in the spherical harmonic basis.
+Let r = kj −k∗/|qi −k∗|. Then |qi −kj| = |qi −k∗|(1 + r) and |r| ≤δ for i ∈T1, j ∈T2. Then
+A(i, j) = g(|qi −k∗|) g(1 + r)
+= g(|qi −k∗|)
+p
+X
+m=0
+g(m)(1)
+m!
+(kj −k∗)m
+|qi −k∗|m + O(δp+1)
+=
+p
+X
+m=0
+aim(qi −k∗)bmj(kj −k∗) + O(δp+1),
+where
+aim(qi −k∗) = g(|qi −k∗|)
+|qi −k∗|m ,
+bm(kj −k∗) = g(m)(1)
+m!
+|kj −k∗|m.
+Let U = (aim) and V = (bjm). Then the desired result follows.
+8
+Proof of Proposition 1
+Proof of Proposition 1. Note that
+L(x) = φ1(x)φ1(x)⊤+ φ2(x)φ2(x)⊤+ · · · + φr(x)φr(x)⊤
+can be rewritten as
+L(x) = A(x)A(x)⊤,
+where A(x) = [φ1(x), φ2(x), · · · , φr(x)]. It is clear that rankA(x) = r since the columns of
+A(x) are linearly independent. Therefore, rankL(x) = rankA(x)A(x)⊤= rankA(x) = r.
+9
+Experimental Details
+Below we provide model and training details for our experiments in Section 4. We use equation (11)
+to blend the near-ﬁeld and far-ﬁeld attention and initialize the blending weights w1 and w2 to all-zero
+and all-one matrices, respectively.
+9.1
+Long Range Arena (LRA) Benchmark
+Our baselines consist of the linear transformer [29], the vanilla standard softmax transformer [66],
+and the same vanilla standard softmax transformer but using a banded attention matrix of bandwidth
+5. All models have 2 layers, 64 embedding dimension, 128 hidden dimension, 2 attention heads.
+Mean pooling is applied in all models. Also, we use the nonlinear activation elu(x) + 1 for the linear
+transformer. For our models, we use the nonlinear activation elu(x)+1 for FMMformer 1-kernel and
+elu(x)+1 and elu(−x)+1 for FMMformer 2-kernel. As mentioned in Section 4, in all FMMformer
+models, we use a banded attention matrix with bandwidth 5.
+Details on the Long Range Arena (LRA) benchmarks are given in the original paper [61]. Our
+implementation uses the public code by [73] as a starting point, and we follow their training
+procedures. The training setting and additional baseline model details are provided in the conﬁguration
+ﬁle used in [73] and can be found at https://github.com/mlpen/Nystromformer/blob/main/LRA/code.
+9.2
+Language Modeling on WikiText-103
+Our language modeling implementation is based on the public code by [54]; we use their small
+conﬁguration for all models in our experiment. In particular, we set the key, value, and query
+dimension to 128, and the training and evaluation context length to 256. We also set the number of
+heads to 8, the feed-forward layer dimension to 2048, and the number of layers to 16. For linear
+transformers and our FMMformer 1-kernel, we use the elu(x) + 1 nonlinear activation, while for our
+FMMformer 2-kernel, we use elu(x) + 1 and elu(−x) + 1. Again, in all FMMformers, we use a
+banded attention matrix with bandwidth 5.
+All models are trained with the batch size of 96 for 120 epochs on two NVIDIA 3090Ti’s with 24GB
+each. We apply 10% dropout [25, 58] and use the Adam optimizer [31] with an initial learning rate
+of 0.00025 and 2000 steps for learning rate warm-up.
+16
+
+Method
+Valid PPL
+Test PPL
+Softmax [66]
+33.15
+34.29
+Linear [29]
+37.27
+38.40
+Fast weight [54]
+35.75
+36.63
+Fast weight [54] + Linear [29]
+34.78
+35.95
+Band20
+38.18
+39.19
+FMMformer (1-kernel linear + Band20)
+35.41
+36.43
+FMMformer (1-kernel fast weight + Band20)
+34.54
+35.47
+FMMformer (2-kernel linear + Band20)
+35.10
+36.11
+FMMformer (2-kernel fast weight + Band20)
+34.16
+34.71
+Table 3: WikiText-103 language model perplexities of FMMformers compared to the baselines. The
+number of parameters (40 M) is almost the same for all models, up to the small difference introduced
+by additional weights on the far-ﬁeld attention in FMMformers. FMMformers outperform linear
+transformers [29]. The performance gap compared to softmax transformers is reduced when using a
+larger bandwidth in near-ﬁeld attention and more kernels in far-ﬁeld attention. Note that Band5 and
+Band20 are softmax transformers with a banded attention matrix of bandwidth 5 and 20, respectively.
+10
+Fast Weight Update Improves the Modeling of Far-Field Attention
+In Section 4, we have explored using a linear transformer in our FMMformers to capture far-ﬁeld
+attention. Though linear transformer is computational and memory efﬁcient, its limited capacity
+might hinder the overall performance of FMMformers [54]. As mentioned before, FMMformers
+are ﬂexible in designing the low-rank matrix for modeling far-ﬁeld attention. In this section, we
+investigate the potential of using a better linear model to capture far-ﬁeld attention, thereby improving
+the advantage of FMMformers further. In particular, we consider using the linear transformer with a
+fast weight update proposed in [54] for modeling the far-ﬁeld attention. We call the linear transformer
+with a fast weight update a fast weight transformer in this paper. The fast weight transformer is as
+efﬁcient as the linear transformer but has better performance across popular benchmarks thanks to
+its better memory capacity compared to the original linear transformer [54]. We study the language
+modeling task on WikiText-103 and show that the advantage of the fast weight transformer over the
+linear transformer still maintains when they are integrated into our FMMformers, thus demonstrating
+the promise of FMMformers to achieve better performance when designed with powerful models that
+can capture better near-ﬁeld and far-ﬁeld attentions. Table 3 shows that FMMformers with fast weight
+attention outperforms FMMformers with linear attention. Furthermore, when using 2 kernels, the
+FMMformer with fast weight achieves performance close to the standard softmax transformer while
+being much more efﬁcient since our FMMformer has linear computational and memory complexity.
+Note that our reproduced results for fast weight transformer alone in Table 3 is worse than the reported
+results in Table 2 in [54]. This is because in our fast weight transformer implementation, we use
+attention normalization so that the attention map of fast weight transformer is at the same scale as the
+attention map of the standard softmax and linear transformer. According to [54], skipping attention
+normalization can help improve the results of fast weight transformer as shown in Table 3 in their
+paper. Exploring to use fast weight transformers without attention normalization in FMMformers is
+rather interesting, and we leave it for future work.
+The training and model details in this experiment are the same as those in Section 9.2 above. When
+using two kernels in FMMformers, we use a fast weight transformer for one kernel and a linear
+transformer for another kernel. Both linear and fast weight transformers use elu(x) + 1 for the
+nonlinear activation.
+11
+Training and Validation Curves
+We demonstrate the training evolution of FMMformers compared to the baseline models including
+the linear and standard softmax transformer in Figure 7. Here we consider the models trained for
+language modeling on WikiText-103 and show the training evolution in terms of train and validation
+perplexity during training. Our FMMformers have a faster convergence speed than both the linear
+transformer and the softmax transformer with a banded attention matrix.
+17
+
+FMMformer
+(2-kernel + Band-20)
+Band-20
+Linear
+Softmax
+FMMformer
+(1-kernel + Band-20)
+Train Perplexity
+Validation Perplexity
+Iteration
+Epoch
+Figure 7: Train (left) and validation (right) perplexity during training for language modeling on
+WikiText-103. Our FMMformers converge faster than both the linear transformer and the softmax
+transformer with a banded attention matrix.
+Head 1
+Head 2
+Head 3
+Head 4
+Head 5
+Head 6
+Head 7
+Head 8
+Lowrank
+for far-field
+Band_5
+for near-field
+Figure 8: Attention matrices from each head at one layer of the FMMformer trained for language
+modeling on WikiText-103. The top row depicts the far-ﬁeld attentions captured by the low-rank
+matrices in FMMformer, and the bottom row plots the near-ﬁeld attentions captured by the banded
+matrices of bandwidth 5 in FMMformer. While the near-ﬁeld attentions account for short-range
+dependencies in the data, the far-ﬁeld attentions capture long-range dependencies. The sequence
+length here is 256, and the size of each matrix is 256 × 256
+12
+Visualization for FMMformer-based Language Models
+In this section, we visually study how attentions in FMMformers work. In particular, we consider the
+FMMformer with one low-rank kernel and one banded attention matrix of bandwidth 5 trained for
+the language modeling task on WikiText-103, i.e., the FMMformer (1-kernel + Band5) in Table 2.
+We visualize the far-ﬁeld and near-ﬁeld attentions in one layer of the FMMformer in Figure 8. As
+expected, while the near-ﬁeld attentions in FMMformers capture short-range dependencies, the
+far-ﬁeld attentions capture long-range dependencies. Here the sequence length is 256, and the size of
+each matrix in Figure 8 is 256 × 256.
+18

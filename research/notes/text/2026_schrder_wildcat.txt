@@ -1,0 +1,4089 @@
+WILDCAT: Near-Linear Attention in Theory and Practice
+Tobias Schröder 1 Lester Mackey 2
+Abstract
+We introduce WILDCAT, a high-accuracy, low-
+cost approach to compressing the attention mech-
+anism in neural networks. While attention is a
+staple of modern network architectures, it is also
+notoriously expensive to deploy due to resource
+requirements that scale quadratically with the in-
+put sequence length n. WILDCAT avoids these
+quadratic costs by only attending over a small
+weighted coreset. Crucially, we select the core-
+set using a fast but spectrally-accurate subsam-
+pling algorithm – randomly pivoted Cholesky –
+and weight the elements optimally to minimise
+reconstruction error. Remarkably, given bounded
+inputs, WILDCAT approximates exact attention
+with super-polynomial O(n−√
+log(log(n))) error
+decay while running in near-linear O(n1+o(1))
+time. In contrast, prior practical approximations
+either lack error guarantees or require quadratic
+runtime to guarantee such high fidelity. We cou-
+ple this advance with a GPU-optimised PyTorch
+implementation and a suite of benchmark exper-
+iments demonstrating the benefits of WILDCAT
+for image generation, image classification, and
+language model KV cache compression.
+1. Introduction
+A central component of transformer-based models (Vaswani
+et al., 2017) is the attention mechanism, which enables the
+modelling of long-range dependencies in sequences. The
+importance of the attention mechanism in today’s machine
+learning landscape cannot be overstated. Practically all
+large-scale models use this operation, whether in natural
+language processing (e.g., BERT (Devlin et al., 2019) and
+GPT (Radford et al., 2018)), image synthesis (Esser et al.,
+1Imperial
+College
+London
+2Microsoft
+Research
+New
+England.
+Correspondence
+to:
+Tobias
+Schröder
+<t.schroeder21@imperial.ac.uk>,
+Lester
+Mackey
+<lmackey@microsoft.com>.
+Proceedings of the 43 rd International Conference on Machine
+Learning, Seoul, South Korea. PMLR 306, 2026. Copyright 2026
+by the author(s).
+2021), or protein structure prediction (Jumper et al., 2021).
+However, attention is also notoriously expensive to deploy
+as its resource requirements grow quadratically in the input
+sequence length n.
+This quadratic cost has motivated the development of fast ap-
+proximate attention methods, both in theory and in practice.
+In practice, Reformer (Kitaev et al., 2020), for example, re-
+duces runtime by evaluating a sparse subset of the attention
+weights while Performer (Choromanski et al., 2021) approx-
+imates an assumed low-rank structure of the attention matrix
+and Scatterbrain (Chen et al., 2021a) combines the two ap-
+proaches. Meanwhile, in theory, Alman & Song (2023)
+showed that, for suitably-bounded inputs, one can approxi-
+mate the attention output with fast, polynomial (O(n−t) for
+any t > 0) error decay in near-linear O(n1+o(1)) time.
+However, a substantial gap remains between the theory and
+practice. To date, only a few works have developed prac-
+tical attention approximations with correctness guarantees
+(Zandieh et al., 2023; Han et al., 2024; Carrell et al., 2025;
+Han et al., 2025), and the best of these (a) require quadratic
+time for fast, polynomial error decay and (b) only ensure
+slow, near-constant n−o(1) error decay in near-linear time.
+To bridge the theory-practice gap, we introduce WILDCAT
+(Weighted Iterative Low-rank Decomposition for Coreset
+ATtention), a weighted coreset approach to approximate at-
+tention that is simultaneously (1) computationally efficient,
+with a runtime that grows near-linearly in n; (2) spectrally-
+accurate, allowing for super-polynomial error decay; and
+(3) practical, with an efficient GPU-optimised implementa-
+tion. Specifically, as our core contributions, we establish the
+following desirable properties for WILDCAT:
+1. WILDCAT avoids the quadratic cost of exact attention by
+attending only over a small weighted coreset of r input
+keys. The keys are selected in O(nr2) time using a par-
+allelised randomly pivoted Cholesky algorithm (Chen
+et al., 2022a), and reweighted optimally to minimise
+attention reconstruction error in O(nrd) time. Hence,
+WILDCAT runs in near-linear time whenever r ∈no(1).
+2. Thanks to its selection rule and optimal reweighting,
+WILDCAT approximates the attention output with near-
+optimal low-rank-approximation error.
+As a result,
+when attention inputs are bounded, a near-constant
+1
+arXiv:2602.10056v2  [cs.LG]  1 Jun 2026
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+r ∈no(1) coreset size suffices for super-polynomial
+O(n−√
+log(log(n))) error decay.
+3. More generally, pushing beyond the limits of prior work
+on the computational hardness of attention (Alman &
+Song, 2023; Keles et al., 2023), we show that WILDCAT
+can deliver super-polynomial error decay in near-linear
+time even when the input entries or dimensions grow
+super-logarithmically in n.
+4. Our benchmark experiments with image generation and
+image classification show that WILDCAT can generate
+higher-quality outputs more quickly than five leading
+attention approximations.
+5. Our benchmark experiments with 13 long-context lan-
+guage understanding tasks shows that WILDCAT can
+also reduce the memory requirements of long-context
+language models more effectively than five leading KV
+cache compression methods.
+Notation.
+For each n ∈N we define [n] ≜{1, 2, . . . , n}.
+For a set S we write |S| for the number of elements in the
+set. We often treat a matrix A ∈Rn×d as a tuple of row vec-
+tors A = (ai)i∈[n] with ai ∈Rd, and denote sub-selections
+as AS = (ai)i∈S. For two such ordered sets A = (ai)i∈[n],
+B = (bl)l∈[m] ⊆Rd and a real-valued function h :
+Rd × Rd →R we write h(A, B) = (h(ai, bl))i∈[n],l∈[m].
+⟨·, ·⟩: Rd × Rd →R denotes the Euclidean inner prod-
+uct. For a symmetric matrix H ∈Rn×n we denote the
+pseudo-inverse by H+ and the r-th largest eigenvalue by
+λr(H). Further, we define for A ∈Rn×d the matrix norms
+∥A∥op ≜
+p
+λ1(A⊤A), ∥A∥max ≜maxi∈[n],j∈[d]|Aij|,
+and ∥A∥2,∞≜maxi∈[n]∥Ai,:∥2.
+2. Weighted Coreset Attention
+The softmax attention mechanism takes as input a sequence
+of queries Q ≜(qi)i∈[m] ∈Rm×d, keys K ≜(kl)l∈[n] ∈
+Rn×d, and values V ≜(vl)l∈[n] ∈Rn×d and outputs the
+softmax matrix
+O ≜
+Pn
+l=1 exp(β⟨qi, kl⟩)vl
+Pn
+l=1 exp(β⟨qi, kl⟩)
+
+i∈[m]
+= D−1AV
+(1)
+with attention matrix Ail ≜exp(β⟨qi, kl⟩), scaling ma-
+trix D ≜diag(A1n), and scale factor β, often chosen as
+β = 1/
+√
+d. The chief bottleneck in attention is the m×n at-
+tention matrix A. When m and n are comparably large—a
+common occurrence in vision and language modelling—
+exact computation of O requires quadratic Θ(n2d) runtime
+simply to evaluate and multiply by A (using standard matrix
+multiplication).
+2.1. Low-rank attention approximation
+Our high-level strategy to reduce this cost is to approxi-
+mate the softmax matrix O using a low-rank approxima-
+tion of A. Notably, for any bA = UW with U ∈Rm×r
+and W ∈Rr×n, the plug-in approximation bD−1 bAV ≜
+diag(UW1n)−1UWV can be computed with O(mrd +
+nrd) operations and O((m + n)(r + d)) memory by mul-
+tiplying the weights W with (V, 1n) before applying U.
+This observation, combined with our next result shows that
+any low-rank rowwise-accurate estimate of the attention
+matrix A can be efficiently transformed into an entrywise-
+accurate estimate of the softmax matrix O.
+Lemma 1 (Approximate attention guarantee). Let bA be
+an approximation to A, bD = diag( bA1n), and bO ≜
+clip( bD−1 bAV, vmin, vmax) for vminj = minl∈[n] vlj and
+vmaxj = maxl∈[n] vlj. Then
+∥O −bO∥max ≤∥V∥max min
+
+
+3
+√n∥A −bA∥2,∞
+min
+i∈[m],j∈[n] Aij
+, 2
+
+. (2)
+In this statement, proved in Sec. A, we additionally constrain
+each estimate bOij to lie in the value range [vmin j, vmax j]
+as the target entry Oij also satisfies this property. Our next
+step is to identify a high-quality low-rank approximation bA
+to seed our output estimate bO.
+2.2. Optimal weighting via Nyström approximation
+A widely used tool for constructing low-rank approxima-
+tions for symmetric positive definite (s.p.d.) matrices is
+the Nyström method (Williams & Seeger, 2000). To un-
+derstand how we can exploit approximations of s.p.d. ma-
+trices, note that the attention matrix A = exp(βQK⊤)
+can be written in terms of the exponential kernel function1
+h(q, k) ≜exp(β⟨q, k⟩).
+The kernel perspective suggests the following construction
+of a low-rank approximation of A = h(Q, K). The kernel
+features {h(·, kl) | l ∈[n]} span an (at most) n-dimensional
+vector space H with inner product ⟨h(·, x), h(·, y)⟩H =
+h(x, y). Accordingly, {h(·, kl)|l ∈S} for a subset S ⊆[n]
+with |S| = r defines an at most r-dimensional subspace
+HS ⊂H. The orthogonal projection of the kernel features
+h(·, kl) onto HS is called a Nyström approximation and
+takes the form
+hnys(·, kl) ≜h(·, KS)h(KS, KS)+h(KS, kl) ∈HS .
+The Nyström weights wl ≜h(KS, KS)+h(KS, kl) con-
+stitute the optimal weighting of h(·, KS) to minimise the
+difference between h(·, kl) and h(·, KS)w. If we adopt the
+1See Sec. B for relevant background on reproducing kernels.
+2
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+low-rank approximation bA = hnys(Q, K), then the approx-
+imation error is governed by the residual kernel function
+hres = h −hnys as A −bA = hres(Q, K). Our next re-
+sult, proven in Sec. C, provides a precise guarantee for the
+rowwise error of this Nyström-based approximation.
+Lemma 2 (Nyström guarantee). Let S ⊆[n] be a subset
+with |S| = r and KS = (kl)l∈S the associated rows of K.
+Then, bA ≜h(Q, KS)h(KS, KS)+h(KS, K) has rank ≤
+r and satisfies the following guarantee for RQ ≜∥Q∥2,∞:
+∥A −bA∥2
+2,∞≤exp(βR2
+Q) ∥hres(K, K)∥op .
+Lem. 2 shows that, to obtain an entrywise-accurate Nyström
+estimate of A, it suffices to accurately approximate the
+s.p.d. key kernel matrix H ≜h(K, K). Since the quality of
+a Nyström approximation is determined by the quality of its
+coreset KS, we now turn our attention to coreset selection.
+2.3. Coreset construction with random pivoting
+To select a coreset KS algorithmically from K we adapt
+the randomly pivoted Cholesky (RPC) algorithm of Chen
+et al. (2022a). RPC builds a partial Cholesky decomposi-
+tion of the kernel matrix H. Central to its guarantees is
+the pivoting rule, which samples each coreset point from
+the diagonal of the current residual kernel.
+We adopt
+the same pivoting rule but construct the Nyström weights
+W ≜h(KS, KS)+h(KS, K) instead.
+Starting with an empty coreset S ←∅and the diagonal of
+the residual kernel h0
+res(kl, kl) = h(kl, kl) for each key kl,
+we sample in each round a pivot index s ∼pr, where
+pr
+l ≜
+hr
+res(kl, kl)
+P
+l∈[n] hrres(kl, kl)
+for
+l ∈[n] .
+(3)
+As long as H is not fully approximated, hr
+res(ks, ks) > 0
+by construction, and the kernel matrix associated with the
+new coreset S′ ←S ∪{s} remains invertible. We maintain
+h(KS′, KS′)−1 via rank-one updates: Upon adding a pivot
+s, we use for g⊤≜(h(ks,KS)h(KS,KS)−1,−1)
+√
+hr
+res(ks,ks)
+the following
+recursive relations for the inverse of the kernel matrix
+h(KS′, KS′)−1 =
+h(KS, KS)−1
+0
+0
+0
+
++ gg⊤
+and the diagonal of the residual kernel for l ∈[n]
+hr+1
+res (kl, kl) = hr
+res(kl, kl) −(g⊤h(KS, kl))2 .
+We provide a justification for the recursive update rule in
+Sec. K. The complete algorithm, RPNYS, is summarised in
+Alg. 1. Note that RPNYS only accesses O(nr) entries of
+h(K, K) and runs in O(nr2 + nrd) time.
+In Sec. D, we mildly adapt the arguments of Epperly &
+Moreno (2023, Thm. 7) to provide the following operator
+norm guarantee for RPNYS.
+Algorithm 1: Randomly pivoted Nyström (RPNYS)
+Input: dataset K = (kl)l∈[n], kernel h, rank r
+p ←(h(kl, kl))l∈[n]
+▷Compute kernel diagonal
+M ←0r×r ;
+R ←0r×n;
+g ←0r
+S ←∅
+▷Initialize empty coreset
+for i = 1, . . . , r do
+S ←S ∪{s}
+for
+s ∼
+p
+Pn
+l=1 pl
+▷Sample pivot
+// Update kernel inverse
+if i > 0 then
+g[i−1] ←M[i−1],[i−1]R[i−1],s
+▷O(i2) operations
+end if
+gi ←−1;
+g[i] ←g[i]/√ps
+M ←M + gg⊤
+// Update pivot distribution
+Ri,[n] ←h(ks, K )
+▷O(nd) operations
+δ ←g⊤
+[i]R[i],[n]
+▷O(ni) operations
+p ←p −δ2
+▷Entrywise power function
+ps ←0
+▷For numerical stability
+end for
+Return: Coreset KS; Nyström weights W=MR
+Theorem 1 (RPNYS guarantee). Fix any ε > 0 and con-
+sider the coreset KS and Nyström weights W outputted
+by RPNYS (Alg. 1) with kernel h, dataset K, and rank pa-
+rameter r. If H ≜h(K, K) and bHr ≜h(K, KS)W, then
+E∥H −bHr∥op ≤ε whenever, for some T ⪯H,
+r ≥rank(T) log
+
+∥H∥op
+ε
+
++ tr(H −T)
+
+1
+ε −
+1
+∥H∥op
+
+.
+Thm. 1 links the approximation error of the randomly piv-
+oted Nyström method to the approximability of H by any
+low-rank operator T ⪯H. In Lem. E.2 we show that an
+order s Taylor approximation of the exponential function
+yields an operator Ts with rank ≤
+ s+d
+d
+
+and
+tr(H −Ts) ≤n exp(β∥K∥2
+2,∞)
+ eβ∥K∥2
+2,∞
+s+1
+s+1
+The fast decay of this approximation in the order parameter
+s will allow us to derive fast-decaying error rates for the
+RPNYS approximation in Sec. 3.
+2.4. Invariance of attention under shift and rescaling
+Interestingly, the softmax matrix O = (oi)i∈[m] is invariant
+under a global recentring of the keys. This follows as
+oi = h(qi,K)V
+h(qi,K)1n
+exp(−β⟨qi,¯k⟩)
+exp(−β⟨qi,¯k⟩) = h(qi,K−1n¯k⊤)V
+h(qi,K−1n¯k⊤)1n
+for any row vector ¯k ∈Rd and each i ∈[m]. Hence
+our approximation algorithms are also free to operate on
+recentred keys. Hereafter, we choose ¯k ≜1
+n
+Pn
+i=1 ki and
+treat K as the matrix of recentred keys, ki −¯k.
+Note also that the attention matrix A is invariant under
+rescalings of the keys and queries, i.e., we are allowed to
+3
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+→
+ACz3ichVHLSsNAFD2N7/qunRTLIKrkhRlwUfuBEs2Ae0Ikc69i8SKaVKopbd271z/RbXHgypoKOGFy75x7pl75zqRJxNlmq85Y2x
+8YnJqeiY/Oze/sFhYWm4kYT92Rd0NvTBuOXYiPBmIupLKE60oFrbveKLp9HbTeHMg4kSGwYkaRuLUt7uBvJCurQg1Okr6IjkrlMyqVfx
+t2NlTgnZOg4Lb+jgHCFc9OFDICi78FGwq8NCyYiYqe4JRbTkzoucIc8c/tkCTJsoj3+uzy1MzTgOdVMdLbLWzumJlFrHMfaEWH7PRWQT
++hfe+0Vj3zxtutXJa4ZDWoeKMVjwirnBJxn+ZfsYc1fJ/ZtqVwgV2dDeS9UaSft0v3T2GImJ9XSkiH3N7FLD0ecBXyCgrbOC9JVHCkXd
+8Tmtra3QKkGmaFMvpk1fn/VwzNbPof52Gptla6tcqVK1Uo28GmsYg0bnOo2qjEMetwcYUnPOPFqBnXxr3x8Ek1clnOCr4t4/EDqXKRP
+A=</latexit>→
+ACz3ichVHLSsNAFD2N7/qunRTLIKrkhRlwUfuBEs2Ae0Ikc69i8SKaVKopbd271z/RbXHgypoKOGFy75x7pl75zqRJxNlmq85Y2x
+8YnJqeiY/Oze/sFhYWm4kYT92Rd0NvTBuOXYiPBmIupLKE60oFrbveKLp9HbTeHMg4kSGwYkaRuLUt7uBvJCurQg1Okr6IjkrlMyqVfx
+t2NlTgnZOg4Lb+jgHCFc9OFDICi78FGwq8NCyYiYqe4JRbTkzoucIc8c/tkCTJsoj3+uzy1MzTgOdVMdLbLWzumJlFrHMfaEWH7PRWQT
++hfe+0Vj3zxtutXJa4ZDWoeKMVjwirnBJxn+ZfsYc1fJ/ZtqVwgV2dDeS9UaSft0v3T2GImJ9XSkiH3N7FLD0ecBXyCgrbOC9JVHCkXd
+8Tmtra3QKkGmaFMvpk1fn/VwzNbPof52Gptla6tcqVK1Uo28GmsYg0bnOo2qjEMetwcYUnPOPFqBnXxr3x8Ek1clnOCr4t4/EDqXKRP
+A=</latexit>→
+→1
+zpF1eMz2YmPMq35j7ot8=">AC0nichVFLS8NAEJ7GV1tfVY9egkXwV
+BIp6rHiAy9Chb6kLbKbtvQvEi2hbZ4EK/evOoP09/iwS9rFLRIN2xm9
+ptvp3Z4YFjR9Iw3lLawuLS8ko6k1dW9/YzG1t1yJ/GFqiavmOHzY4i
+4Rje6IqbemIRhAK5nJH1PngLI7XRyKMbN+ryHEg2i7reXbXtpgEdNtym
+ezrn56l8sbBUMtfdYxEydPySr7uXdqUYd8smhILgnySMJ3iFGEr0kmGR
+QAa9MUWAjPVnFB95RF7hAsAQYDOsC/h1MzQT2cY81IZVu4xcEOkanTPv
+alUuRgx7cK+BHsB/ZEYb1/b5gq5bjCMSyHYkYpXgOX1AdjXqabML9rmZ
+8ZdyWpSyeqGxv1BQqJ+7R+dM4RCYENVESnC8XsQYOr8wgv4MFWUH8yt
+8Kuq4A8uUFUrFSxQZ9ELY+PVRD8Zs/h3qrFM7LJhHheJNMV8qJgNP0y
+7t0QGmekwluqIy6rBQyTO90KtW0Sbag/b4RdVSc4O/Vra0yfLjZIL</l
+atexit>A
+e
+ω
+ε2 KSK→
+!
+e
+ω
+ε2 KSK→
+S
+"→1
+eωQK→
+S
+06e+n/bZeiPW8iCR4=">AC+HichVHLSiNBFD2r/iOznI2jUFwY+hIcGYjKD6
+YRhQMBpIVKraSmzSL7orgST4Ff7A7GS2s3PrfMXMt8xiTpcdQUWspvqeOvfeU
+/fWlbHvpdpx/oxZ4xOTU9OFmdm5+YXFpeLymkadRNX1dzIj5K6FKnyvVDVtKd9
+VY8TJQLpqzPZ2cv8Zz2VpF4Unuh+rM4D0Q69lucKTeqyuNEMhL6WLXvX3rbVxbA
+plRb2iDwegW8XTR3FN5fFklN2zLJfg0oOSsjXUVT8iyauEMFwEUQmhiHwIpvw
+YqcBCTO8eQXELkGb/CDWaZ2WUYoQg2+G/zVMjZ0OeM83UZLu8xedOmGljfvQK
+EpGZ7cq4pT2H/fAcO03bxga5azCPq2k4oxR/E5e45oR72UGeSolvczs640Wvh
+suvFYX2yYrE/3SWefnoRcx3hsHJjINjWkOf4AiFtjRVkrzxSsE3HV7TCWGVUwl
+xRUC+hzV6f9XDMlZdDfQ1ON8uVrXL1uFra+ZoPvICPWMU6p/oJO/iCI9bh4hb3e
+MBva2D9sO6sn4+h1lie8wHPlvXrP9CoI4=</latexit>
+A = eωQK→
+se64="mFPSxAt3TUbmafwnxuCmg/fEM/
+U=">AC9HichVFNT9tAEH0Y2kJK20C
+PvVhESOUSOSgqHCMVqvZQKZFIQIqTaN
+fZBCv+kr2JFKL8hv6B3qpe+u1/R3wWz
+jwvJhWLUKstZ63b2bezuzIJPAz7TiXK
+9bq2pOnz9Y3Ss83X7x8Vd7a7mTxNPVU2
+4uDOD2TIlOBH6m29nWgzpJUiVAG6lRO
+3uf+05lKMz+OTvQ8Ub1QjCN/5HtCkxq
+U91R/4Uqlhe1qMe3v24o9Lkc2a2/qO/
+qOFkOyhWn6phl3we1AlRQrGZcvoKLIW
+J4mCKEQgRNHEAg49dFDQ4Scj0syKVEv
+ErLFi7pRihGC7IT/MU/dgo14zjUzk
++3xloA7ZaNXe4PRlEyOr9VEWe019wX
+hs/eMPCKOcVzmklFTeM4mfyGueMeCwz
+LCLvank8M+9KY4RD043P+hLD5H16f3S
+O6EnJTYzHxrGJHFNDmvOMLxDRtlB/s
+p3CrbpeEgrjFVGJSoUBfVS2vz1WQ/HXP
+t/qPdBZ79ae1et+qVxqdi4Ot4gx285
+VQP0MBHNFmHhy/4iV/4bc2sr9Y36/tq
+LVS5LzGP8v6cQMvnp82</latexit>
+eωε 2QQ→
+e
+ω
+ε2 KK→
+A→
+Figure 1. Visualisation of the WILDCAT methodology. Our goal is the approximation of the off-diagonal block A through a Nyström
+approximation bAτ ≜h(Q, KS)h
+  1
+τ KS, 1
+τ KS
+−1h
+  1
+τ KS, 1
+τ K
+. With the right order of operations, the computation cost for AV
+decreases from O(mnd) to O(rnd + mrd + nr2). For the exponential kernel, the off-diagonal block is invariant under Q →τQ,
+K →1
+τ K. Since we only select coreset points from K, we can optimise for low-rank approximability.
+rescale K ←τ −1K and Q ←τQ without changing A.
+However, when we form our approximation of A using
+rescaled keys and queries, the approximation error is af-
+fected in two ways. On the one hand, increasing τ makes the
+data matrix Hτ ≜h(τ −1K, τ −1K) increasingly low-rank
+approximable. In fact, in the extreme case Hτ
+τ→∞
+−−−−→1n1⊤
+n
+becomes a rank one matrix.
+On the other hand, τ in-
+creases the query-based error inflation factor exp(βτ 2R2
+Q)
+of Lem. 2. For RK ≜∥K∥2,∞, our theory in Sec. 3 sug-
+gests the following closed-form rescaling parameter that
+reflects the asymmetric roles of the keys and queries in our
+attention reconstruction:
+τ ≜
+q
+RK
+RQ
+b0
+2W0(b0/(2ρ0))
+with
+b0 ≜
+log(n)
+βRQRK + 2 . (4)
+Here, z 7→W0(z) denotes the Lambert-W function which
+is defined as the solution to z = wew (see Sec. L for more
+details), and ρ0 ≜
+√
+1 + eW0(2/e2)+2 ≈3.19. We use the
+temperature scaling (4) in both our theory and experiments.
+2.5. Maximising throughput via binning
+The sequential nature of RPNYS does not make full use of
+the massive parallelism available on a GPU. To maximise
+throughput, we employ a divide-and-conquer strategy that
+partitions the input into B bins and identifies a coreset of
+size r/B for each bin in parallel. With this strategy the total
+operation count is reduced to O(nr2/B2 + nrd/B) while
+the parallel runtime is even faster, O(nr2/B3 + nrd/B2).
+Our guarantees in Sec. 3 account for this binning and allow
+the user to flexibly trade off between speed and the level of
+guaranteed accuracy.
+2.6. Summary of the methodology
+Our core methodology is summarised in COMPRESSKV
+(Alg. 2) and visualised in Fig. 1. After a low-cost recentring
+and temperature selection using (4), the keys serve as input
+data for the RPNYS algorithm with kernel function hτ ≜
+exp(β⟨·, ·⟩/τ 2). Using the obtained coreset indices S and
+the Nyström weights W ≜hτ(KS, KS)−1hτ(KS, K), we
+form the compressed key and value tensors KS ≜(kl)l∈S,
+VS ≜WV ∈Rr×d. Note that all keys and values are
+involved in the compression of V. In addition, we form the
+new softmax normalisation vector w ≜W1n to compute
+bDi = P
+l∈S exp(β⟨qi, kl⟩)wl.
+Algorithm 2: COMPRESSKV
+Input: keys K, values V, radius RQ, scale β, rank r, bins B
+¯k ←K.rowsmean();
+K ←K −¯k
+▷Recenter keys
+Evenly divide (or reshape) rows of K into bins K1, . . . , KB
+for b = 1, . . . , B do in parallel
+RK ←maxl∈[n]
+qPd
+j=1(Kb
+l,j)2
+τ ←getTemperature(β, RQ, RK, n)
+using
+(4)
+Kb
+S, Wb ←RPNYS(Kb, exp(β⟨·, ·⟩/τ 2), r/B)
+end
+// Concatenate (or reshape) bin results
+KS ←(Kb
+S)b∈[B] ; W ←(Wb)b∈[B]
+KS ←KS + ¯k
+VS ←WV; w ←W1n
+▷Compress values
+Return: KS, VS, w
+Algorithm 3: WTDATTN
+Input: queries Q, keys KS, values VS, weights w,
+range (vmin, vmax), scale β
+bA ←exp(βQK⊤
+S )
+bO ←diag( bAw)−1 bAVS
+where
+bAw > 0 else 0
+Return: bO ←clip( bO, vmin, vmax)
+Algorithm 4: WILDCAT
+Input: queries Q, keys K, values V, scale β, rank r, bins B
+(vmin, vmax) ←(minl∈[n] Vl,[d], maxl∈[n] Vl,[d])
+RQ ←maxl∈[n]
+qPd
+j=1 Q2
+l,j
+KS, VS, w ←COMPRESSKV(K, V, RQ, β, r, B)
+Return: bO ≜WTDATTN(Q, KS, VS, w, vmin, vmax, β)
+In autoregressive models, keys and values of previously
+processed tokens are stored in KV caches which can incur
+prohibitive Ω(nd) memory requirements. In this context
+(often called the prefill phase), we will use COMPRESSKV
+4
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+for KV cache compression, requiring only O(rd) in storage
+for the output.2 The compressed keys and values can then
+be incorporated into any subsequent attention computations
+(e.g., to generate new tokens in the decoding phase) using
+the weighted attention forward pass, WTDATTN (Alg. 3).
+For non-autoregressive models, we embed COMPRESSKV
+and WTDATTN into our custom attention module WILDCAT
+(Alg. 4). In the canonical attention approximation setting
+with m ∼n, WILDCAT enjoys O(nr2 + nrd) runtime,
+which is near-linear for r ∈no(1).
+3. Approximation Guarantees
+We next derive efficient attention approximation guarantees
+for WILDCAT based on the high quality and low runtime of
+RPNYS. Recall that Thm. 1 allows us to bound the error of
+RPNYS in terms of any benchmark approximation T ⪯Hτ.
+To obtain a concrete bound, we consider Ts induced by an
+order s Taylor approximation of the exponential function:
+Ts
+il ≜Ps
+p=0
+1
+p!
+  β
+τ 2 ⟨ki, kl⟩
+p.
+Our next lemma, proved in Sec. E, characterises the trade-
+off between order and approximation accuracy.
+Lemma 3 (Taylor guarantee). Define the order parameter
+˜s(ε) ≜log(n/ε) + βR2
+K/τ 2
+W0
+
+log(n/ε)τ 2
+eβR2
+K
++ 1
+e
+
+for ε > 0 where W0 is the primary branch of the Lambert-W
+function. Then, tr(Hτ −Ts) ≤ε for all s ≥⌊˜s(ε)⌋.
+Meanwhile, Lem. 4, proved in Sec. F, bounds the rank of
+Ts in terms of its order.
+Lemma 4 (Taylor rank bound). For any s ∈N,
+rank(Ts)≤
+1
+√πn(σ+δ)Ent(
+σ
+σ+δ) for (σ, δ)≜(
+s
+log(n),
+d
+log(n))
+and Ent(p) ≜−p log(p) −(1 −p) log(1 −p).
+Combining Lems. 1 to 4 with Thm. 1, we arrive at the
+following attention approximation guarantee for WILDCAT
+(proved in Sec. H).
+Theorem 2 (WILDCAT guarantee). Let bOr be the output
+of WILDCAT (Alg. 4) with rank parameter r and B =
+1. Fix a ≥1
+2 and define the entry and dimension growth
+parameters,
+γ ≜βRQRK
+log(n)
+and
+δ ≜
+d
+log(n),
+2While we focus on its memory reduction benefits, KV cache
+compression also has a complementary computational benefit: m
+new tokens can be generated in O(rmd + m2d) time instead of
+Θ(nmd + m2d) time.
+Table 1. Practical approximation guarantees. For each ap-
+proximation bO to the softmax matrix O (1) with m = n,
+we report, up to constants, the best worst-case error bound on
+∥O −bO∥max given bounded dimension d ∈O(1), bounded en-
+tries βR2
+Q, βR2
+K ≤R2 ∈O(1), and O(dn1+t) runtime. Here,
+the ratios ∥V∥op/∥V∥max and ∥V∥F /∥V∥max lie in [1,
+√
+nd],
+ξ ≜0.173+o(1), and κ ≜e−1(2ρ0 +1). See Sec. J for the proof
+of each guarantee.
+Approximation
+Guarantee
+Thinformer
+√
+log(∥V∥max) log n
+nt
+· ∥V∥2,∞
+BalanceKV
+(log n)3
+nt
+· ∥V∥F
+KDEformer
+nξ/2
+nt/2 · ∥V∥op
+HyperAttention
+(log n)1/6
+nt/6
+· ∥V∥op
+WILDCAT
+log n
+n0.14t log(e+log(n)/(κR)) · ∥V∥max
+along with the Taylor growth parameter
+σ ≜
+a+γ
+W0
+
+1
+2ρ0γ + 1
+ρ0
+ .
+(5)
+Then, E∥O −bOr∥max ≤3∥V∥maxn−a provided
+r ≥1 +
+1
+√πn(σ+δ)Ent(
+σ
+σ+δ) log
+ n2a+σ+3γ
+.
+(6)
+For B > 1, the same result holds with the effective sequence
+length and rank (neff, reff) = (⌊n
+B ⌋, ⌈r
+B ⌉) in place of (n, r).
+Thm. 2 lets us easily identify conditions under which WILD-
+CAT guarantees super-polynomial accuracy in near-linear
+time. For example, in Tab. 1, we compare the error decay
+guarantees of Thm. 2 with those of various practical atten-
+tion approximations assuming bounded dimension, bounded
+entries, m = n, and O(dn1+t) runtime. Notably, Thin-
+former (Carrell et al., 2025), BalanceKV (Han et al., 2025),
+KDEformer (Zandieh et al., 2023), and HyperAttention
+without masking (Han et al., 2024) all guarantee at best
+polynomial error decay, while WILDCAT provides super-
+polynomial O(n−Ω(log(log(n)))t) error decay.
+Plugging in t = 8/
+p
+log log(n), we observe that WILDCAT
+can even deliver super-polynomial O(n−√
+log log(n)) error
+decay in near-linear O(dn1+o(1)) time. In fact, this remains
+true even when the entries and dimension are allowed to
+grow with the sequence length:
+Corollary 1 (Super-polynomial error decay in near-lin-
+ear time). Under the assumptions of Thm. 2, suppose
+βRQRK ∈O(log(n)α) with α ∈(0, 1), d ∈o(log(n)),
+and a(n) ∈o(log log(n)). Then
+E∥O −bOr∥max ≤3∥V∥maxn−a(n) for some r ∈no(1).
+5
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Proof. For βRQRK
+∈
+O(log(n)α) and a(n)
+∈
+o(log(log(n))), a short calculation (see Lem. I.2) shows
+that there exists a c > 0 and n0 > 0 such that σ(n) ≤
+c
+a(n)
+log(1+γ(n)−1) ≤c
+a(n)
+α log(log(n)) ∈o(1) for all n > n0. Fur-
+thermore, by definition, δ = d/ log(n) ∈o(1). There-
+fore, we obtain from Thm. 2 that it is sufficient to take
+r ∼n(σ+δ)Ent(
+σ
+σ+δ) log
+ n2a+σ+3γ
+∈no(1) to guarantee
+n−a(n) error decay.
+Meanwhile, the HyperAttention, KDEformer, and Thin-
+former guarantees deliver, at best, near-constant n−o(1) error
+in near-linear time and require quadratic time to guarantee
+super-polynomial error decay.
+While we followed Alman & Song (2023); Keles et al.
+(2023); Carrell et al. (2025) in stating entrywise error guar-
+antees, our results also improve upon the operator norm
+guarantees established for KDEformer and Hyperattention
+and the ∥·∥2,∞guarantees established for BalanceKV. In-
+deed, even using the lossy conversions ∥O −bO∥op ≤
+√
+nd∥O −bO∥max and ∥O −bO∥2,∞≤
+√
+d∥O −bO∥max,
+our guarantees for ∥O −bO∥max imply super-polynomial
+decay in near-linear time for the other norms. Meanwhile,
+the guarantees for prior work remain exactly as in Tab. 1
+with each requiring quadratic time for super-polynomial
+error decay and achieving at best sub-polynomial, near-
+constant decay in near-linear time.
+Pushing beyond the limits of prior work on the compu-
+tational hardness of attention (Alman & Song, 2023; Ke-
+les et al., 2023), our next corollary shows that WILD-
+CAT can achieve super-polynomial error decay in near-
+linear time even when the dimension or entries grow super-
+logarithmically in n. Our proof in Sec. I uses the entropy
+factor in Thm. 2 to refine the analysis in Cor. 1.
+Corollary 2 (Refined super-polynomial error decay in near–
+linear time). Instantiate the assumptions of Thm. 2. If
+γ(n) ≜βRQRK
+log(n) ∈o(1), δ(n) ≜
+d
+log(n), and
+a(n) ∈o
+
+log(1/γ(n))
+max{log(δ(n)),1}
+
+∩no(1),
+then E∥O −bOr∥max ≤3∥V∥maxn−a(n) for some r ∈
+no(1). The same conclusion holds if, alternatively, δ(n) ∈
+o(1), γ(n) ∈Ω(1) ∩no(1/d), and a(n) ∈no(1/d).
+Let us consider two important implications of Cor. 2. First,
+when d is bounded (the typical case when one is work-
+ing with a fixed model and focused on increasing its con-
+text length), Cor. 2 supports unbounded entries with any
+form of near-constant βRQRK ∈no(1) growth, even super-
+logarithmic ω(log(n)) growth. In contrast, the near-linear-
+time theory of Alman & Song (2023, Thm. 3.8) only guar-
+antees polynomial error decay for βRQRK ∈o(log n).
+Second, Cor. 2 also supports super-logarithmic dimen-
+sion growth, d = ω(log n).
+For example, when the
+scaled entries βRQRK are bounded, any choice of d =
+log(n) exp(o(log(log n))) still leads to super-polynomial
+decay in near-linear time. In contrast, the near-linear-time
+theory of Alman & Song (2023) only guarantees polyno-
+mial error decay for d ∈O(log n). Interestingly, Keles et al.
+(2023) also provide a lower bound on the speed of attention
+approximation when d ∈ω(log n). Assuming the strong
+exponential-time hypothesis (a widely-believed conjecture
+in complexity theory), Keles et al. (2023, Thm. 6) shows
+that, for any ε > 0, approximating attention to absolute
+error n−3de−3d2 with d = ω(log n) requires Ω(n2−ε) time.
+However, this lower bound still allows for super-polynomial
+error decay in near-linear time like that established by Cor. 2.
+Guarantees for KV cache compression:
+The COM-
+PRESSKV methodology enables us to reduce the memory
+footprint of KV caches from linear Θ(nd) to near-constant
+O(rd) whenever r ∈no(1). Long-context inference via
+WTDATTN with the compressed cache (KS, VS, w) then
+still obeys the accuracy guarantees of Thm. 2 and Cor. 2.
+3.1. Additional related work
+Two other fast attention methods use the Nyström method
+in their methodology: Xiong et al. (2021) approximate the
+matrix D−1A with a Nyström approximation, directly. The
+evaluation of any entry in D−1A requires the realisation of
+m × n entries. Nyströmformer therefore requires additional
+sketches of the softmax matrix and does not offer strong
+guarantees. Chen et al. (2021b), on the other hand, use
+the Nyström method to approximate a distinct Gaussian
+attention mechanism. Finally, Chen et al. (2022b) uses
+sketching methods to construct low-rank approximations of
+the attention mechanism.
+Our method relies on the reduction of a dataset to a repre-
+sentative weighted coreset with similarity of datapoints mea-
+sured by the attention kernel. From this standpoint, it falls
+into the class of distribution compression methods which
+aim to succinctly summarize an empirical or population
+distribution using a small collection of representative points
+and into the class of kernel quadrature methods which aim
+to accurately approximate expectations of functions in an
+reproducing kernel Hilbert space (Aronszajn, 1950). Early
+works that use kernels for distribution compression with un-
+weighted coresets include Dwivedi & Mackey (2024; 2022);
+Shetty et al. (2022); Gong et al. (2024); Carrell et al. (2025).
+Additional strategies to achieve compression with guaran-
+tees for weighted coresets were proposed in Hayakawa et al.
+(2022); Epperly & Moreno (2023); Li et al. (2024a). A
+method to approximate ratios of kernel sums using the Nys-
+tröm method was explored empirically in Gong et al. (2024)
+but without providing guarantees.
+6
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Exact
+WILDCAT
+Performer
+Reformer
+KDEformer
+Thinformer
+Figure 2. Example generations from BigGAN with exact or approximate attention.
+Table 2. Quality of attention approximations for BigGAN image generation. We report speed-ups over 10 batches of 32 images and
+mean degradation (±1 standard deviation across five seeds) of the Inception Score (IS) and Frechet Inception Distance (FID) between 5K
+generations and the ImageNet 2012 validation set.
+Attention Algorithm
+Speed-up over Exact
+IS Degradation (%)
+FID Degradation (%)
+Reformer
+0.69×
+66.55 ± 0.52
+124.20 ± 1.19
+ScatterBrain
+1.75×
+36.77 ± 0.50
+20.87 ± 1.25
+Performer
+3.46×
+35.14 ± 0.82
+4.01 ± 0.91
+KDEformer
+0.72×
+2.02 ± 0.81
+0.00 ± 0.00
+Thinformer
+2.32×
+1.79 ± 0.31
+0.00 ± 0.00
+WILDCAT
+4.33×
+1.22 ± 0.87
+0.00 ± 0.00
+4. Experiments
+We now turn to an empirical evaluation of our new tools on
+a suite of standard approximate attention benchmarks. See
+https://github.com/microsoft/wildcat
+for open-source PyTorch (Paszke et al., 2019) code recreat-
+ing all experiments and Sec. M for supplementary experi-
+ment details.
+4.1. Benchmarking image generation
+We begin with the BigGAN image generation benchmark
+of Carrell et al. (2025). BigGAN (Brock et al., 2019) is a
+generative adversarial network for image generation con-
+taining a single attention layer, which, for images of size
+512×512, has input tensors Q ∈R4096×64, K ∈R1024×64,
+and V ∈R1024×256. The BigGAN benchmark evaluates
+the quality of attention approximations used as drop-in re-
+placements for exact attention in a BigGAN model pre-
+trained on ImageNet (Deng et al., 2009). Using the settings
+and implementations provided by Carrell et al. (2025), we
+benchmark WILDCAT (with r = 96 and B = 8) against
+exact attention and five leading approximate attention mech-
+anisms: Reformer, ScatterBrain, Performer, KDEformer,
+and Thinformer. Fig. 2 displays example generations, and
+Tab. 2 reports the gain in speed and the loss in quality from
+using each approximation to generate 5000 images. We
+observe that WILDCAT yields the largest speed-up (4.33×),
+the smallest degradation in Inception Score (IS, Salimans
+et al., 2016) (just 1.22%), and, surprisingly, no degradation
+in Frechet Inception Distance (FID, Heusel et al., 2017).
+4.2. Benchmarking image classification
+We next replicate the Tokens-to-Token Vision Transformer
+(T2T-ViT) image classification benchmark of Carrell et al.
+(2025), where attention approximations are used as drop-
+in replacements for exact attention in the computationally
+demanding tokens-to-token module. T2T-ViT (Yuan et al.,
+2021) splits an input image into a large number of overlap-
+ping patches which are progressively reduced to a smaller
+number of tokens by two attention layers. The T2T-ViT
+benchmark uses a model pretrained on ImageNet with im-
+ages of size 224 × 224, layers of size (n1, d1) = (3136, 64)
+and (n2, d2) = (784, 64), and a computational cost domi-
+nated by the larger first layer.
+In Tab. 3, we benchmark WILDCAT, with (r1, B1) =
+(224, 224) for the first layer and (r2, B2) = (196, 196)
+for the second, against exact attention and the five lead-
+ing approximate attention mechanisms of Sec. 4.1 using
+the settings and implementations provided by Carrell et al.
+(2025). Amongst the approximations, WILDCAT provides
+the highest mean Top-1 accuracy (82.19% vs. 82.55% for
+exact) while also yielding the lowest runtime for each layer,
+including an 11.59× speed-up for the dominant layer 1.
+4.3. Benchmarking KV cache compression
+Finally, we evaluate the performance of COMPRESSKV
+on 13 benchmark KV cache compression tasks with the
+Qwen2.5-7B-Instruct language model (Qwen et al., 2024).
+In transformer-based autoregressive generative models, only
+the queries, keys, and values associated with the last de-
+coded token of the sequence have to be computed from
+7
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Table 3. Quality of attention approximations for T2T-ViT ImageNet classification. We report speed-ups over 50 batches of 64 images
+and mean Top-1 accuracy ±1 standard deviation across five seeds.
+Attention Algorithm
+Top-1 Accuracy (%)
+Layer 1 Speed-up
+Layer 2 Speed-up
+Exact
+82.55 ± 0.00
+1.00×
+1.00×
+Performer
+80.91 ± 0.18
+7.29×
+1.82×
+Reformer
+81.47 ± 0.06
+2.35×
+0.92×
+KDEformer
+82.04 ± 0.02
+3.28×
+0.49×
+ScatterBrain
+82.05 ± 0.02
+2.65×
+0.77×
+Thinformer
+82.16 ± 0.02
+8.84×
+2.61×
+WILDCAT
+82.19 ± 0.04
+11.59×
+2.65×
+Table 4. Quality of KV cache compression for LongBench-E long-context language understanding.
+Method
+qasper multifield hotpot 2wiki
+gov
+multinews trec trivia samsum p.count p.ret
+lcc
+repo-p average
+75.0% Compression
+Exact
+43.76
+50.08
+56.43 43.71 34.16
+24.32
+64.00 87.53
+38.56
+14.67
+99.67 69.96 62.17
+53.00
+StreamingLLM 23.17
+25.49
+26.45 20.89 29.65
+22.25
+52.33 75.17
+35.79
+12.50
+24.83 68.48 56.22
+36.40
+PyramidKV
+21.59
+29.96
+39.38 30.24 27.12
+21.13
+43.33 86.77
+38.27
+15.88
+61.06 67.40 59.20
+41.64
+BalanceKV
+29.50
+36.57
+37.89 23.71 30.27
+21.98
+55.00 73.83
+34.56
+12.67
+71.67 65.48 62.57
+42.75
+Uniform
+26.91
+37.51
+38.46 25.93 30.02
+21.86
+54.33 81.71
+35.37
+15.33
+63.44 64.84 61.34
+42.85
+SnapKV
+25.52
+30.13
+44.36 31.80 29.70
+22.10
+49.33 88.32
+37.15
+16.67
+89.06 69.16 56.33
+45.36
+CompressKV
+33.23
+38.13
+43.43 33.37 30.30
+22.26
+54.33 86.15
+35.38
+14.33
+98.00 64.85 60.43
+47.25
+87.5% Compression
+Exact
+43.76
+50.08
+56.43 43.71 34.16
+24.32
+64.00 87.53
+38.56
+14.67
+99.67 69.96 62.17
+53.00
+StreamingLLM 19.27
+24.62
+24.34 21.55 26.40
+20.49
+47.33 71.71
+33.61
+10.67
+15.67 67.24 59.13
+34.00
+PyramidKV
+17.69
+24.43
+31.94 26.08 25.48
+20.34
+40.33 87.41
+37.68
+13.89
+42.22 66.61 58.74
+37.91
+BalanceKV
+17.90
+28.87
+27.79 17.94 27.45
+20.78
+45.67 62.84
+33.29
+10.67
+32.22 60.95 60.90
+34.41
+Uniform
+16.79
+30.22
+27.98 18.50 27.10
+20.90
+44.67 68.40
+33.95
+13.00
+26.00 62.08 59.91
+34.58
+SnapKV
+16.36
+25.74
+35.15 24.96 26.38
+20.76
+45.17 88.29
+37.09
+14.00
+58.11 68.84 56.41
+39.79
+CompressKV
+23.16
+30.14
+35.27 24.96 27.70
+21.16
+42.33 83.23
+34.33
+14.67
+87.06 63.46 60.05
+42.12
+93.75% Compression
+Exact
+43.76
+50.08
+56.43 43.71 34.16
+24.32
+64.00 87.53
+38.56
+14.67
+99.67 69.96 62.17
+53.00
+StreamingLLM 13.98
+22.17
+23.05 21.25 23.27
+18.34
+38.33 65.88
+31.82
+6.67
+8.11 63.30 56.67
+30.22
+PyramidKV
+11.46
+22.21
+30.97 23.14 22.94
+18.86
+32.00 85.48
+36.66
+11.67
+18.78 64.06 56.46
+33.44
+BalanceKV
+10.09
+24.12
+19.80 18.34 24.17
+19.62
+24.33 51.58
+32.23
+8.67
+5.33 58.16 59.15
+27.35
+Uniform
+11.24
+24.06
+21.17 16.70 24.22
+19.38
+31.83 54.58
+32.97
+11.67
+7.00 55.81 58.48
+28.39
+SnapKV
+11.47
+22.52
+30.79 23.13 23.18
+18.89
+31.33 86.09
+36.63
+11.67
+18.78 64.51 55.67
+33.44
+CompressKV
+15.03
+24.71
+28.99 24.01 24.63
+19.51
+26.00 80.27
+34.13
+13.00
+62.33 62.28 60.26
+36.55
+hidden states, while (kl, vl) for l < n can be stored in
+a cache to avoid recomputation. However, as the context
+length n increases, the KV cache memory eventually be-
+comes a bottleneck, limiting the maximum number of past
+tokens that can be considered during inference. KV cache
+compressors conserve memory by extracting a smaller set
+of r keys and values from the context and attending only
+over those r context pairs during generation.
+We begin with an empirical verificiation of the assumptions
+underlying our strongest compression guarantees. Specif-
+ically, we test the assumptions of Cor. 2 using Qwen2.5-
+7B-Instruct and document-grounded question answering
+sequences from the QASPER-E dataset (Bai et al., 2024).
+Since d is constant for any fixed model, Cor. 2 applies
+as long as βRQRK ∈no(1).
+In Tab. 5, we find that
+γ(n) =
+βRQRK
+log(n) , averaged all layers and the first 10 se-
+quences with n ≥16384, is not only bounded but is in fact
+decreasing with n. By Cor. 2, COMPRESSKV can therefore
+approximate attention with super-polynomially decaying
+error using a near-constant cache size r for this model and
+task. Interestingly, this concordance with our assumptions
+is also implied by the work of Veliˇckovi´c et al. (2025, proof
+of Thm. 2.2), who showed that any fixed transformer-based
+model with a finite vocabulary has all query and key norms
+bounded independently of the sequence length n.
+8
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Table 5.
+For document-grounded question answering with
+Qwen2.5-7B-Instruct, the entry growth factor γ(n) =
+βRQRK
+log(n)
+of
+Cor. 2 decreases as a function of context length n.
+n
+4
+16
+64
+256
+1024
+4096
+16384
+γ(n)
+14.95
+9.55
+7.48
+6.70
+6.23
+5.86
+5.63
+Following the experimental setup of Han et al. (2025),
+we next benchmark compression quality using the 13
+LongBench-E tasks of Bai et al. (2024). These diverse
+tasks cover a wide range of long-context language under-
+standing applications including single and multi-document
+question answering, summarisation, few-shot learning, and
+code completion. Following Han et al. (2025), we compress
+each cache by 75%, 87.75%, and 93.75% and benchmark
+COMPRESSKV with B =
+r
+12 against no cache compres-
+sion (“Exact”) and five leading cache compression methods:
+StreamingLLM (Xiao et al., 2024), PyramidKV (Cai et al.,
+2025), BalanceKV and Uniform (Han et al., 2025), and
+SnapKV (Li et al., 2024b). We use the implementations of
+Han et al. (2025) for BalanceKV and Uniform and those
+provided by KVPress (Devoto et al., 2025) for the remaining
+methods. As in Han et al. (2025), BalanceKV, Uniform, and
+COMPRESSKV all retain the first and last 32 context tokens
+and compress the remaining tokens to achieve the desired
+compression level.
+Tab. 4 reports a standard measure of compression quality
+for each LongBench-E task as well as the average com-
+pression quality across all 13 tasks. Remarkably, for each
+compression level, COMPRESSKV yields the highest av-
+erage compression quality and the highest individual task
+quality on a plurality of the 13 tasks.
+4.4. Benchmarking against FlashAttention 2
+We additionally benchmark WILDCAT attention with r =
+64 and B = 16 against the highly-optimized, I/O-aware
+FlashAttention 2 (FA2, Dao, 2024) implementation of exact
+attention using (Q, K, V) inputs with d = 64, n ranging
+from 213 to 218, and independent standard Gaussian entries.
+As the sequence length increases, we observe in Fig. 3 both
+a steady increase in speed-up over FA2 (from 1.1× to 68×)
+and a steady decrease in approximation error ∥O −bO∥max.
+Additional ablations over the r and B parameters can be
+found in Sec. M.4.
+5. Conclusions
+We introduced WILDCAT, a principled method for cheaply,
+accurately, and practically approximating softmax atten-
+tion. WILDCAT efficiently distills the information from all
+keys and values into a small coreset optimally weighted for
+attention reconstruction. Our fast but spectrally-accurate
+subsampling procedure and optimised weighting allow us
+8k
+16k
+32k
+64k
+128k
+256k
+Sequence length n
+0
+10
+20
+30
+40
+50
+60
+70
+Speed-up
+Speed-up over FlashAttention 2
+Approximation error O
+O max
+0.02
+0.04
+0.06
+0.08
+0.10
+0.12
+0.14
+0.16
+Error
+Figure 3. WILDCAT approximation error and speed-up over Flash
+Attention 2. See Sec. 4.4 for more details.
+to achieve super-polynomially decaying error guarantees
+while maintaining near-linear runtime and near constant KV
+cache sizes. To bridge the gap between theory and prac-
+tice, we additionally developed a GPU-optimised PyTorch
+implementation and demonstrated the practical benefits of
+WILDCAT for image generation, image classification, and
+KV cache compression.
+That said, this work is not without its limitations. For ex-
+ample, this work does not address the important problem
+of streaming generation with causal masking, and we sus-
+pect such an extension is possible via prefix sums as in
+Choromanski et al. (2021) or divide-and-conquer evalua-
+tions as in Han et al. (2024). In future work, we also aim
+to address the path dependence and sequential nature of the
+pivot selection process in RPNYS. This could be achieved
+by oversampling mechanisms, such as those used in ac-
+celerated RPCholesky (Epperly et al., 2025) and recursive
+leverage-score sampling methods (Musco & Musco, 2017;
+Rudi et al., 2018). Fortunately, our modular analysis does
+allow for us to substitute any of these fast, spectrally accu-
+rate subsampling algorithms for RPNYS. However, these
+alternative procedures adaptively adjust coreset sizes across
+iterations, introducing additional challenges for batch-wise
+processing.
+Finally, while our methodology naturally extends to other
+forms of kernelised attention (Tsai et al., 2019), more work
+may be required to extend our analysis. Such extensions
+are possible with sufficient knowledge of the spectral prop-
+erties of the kernel data matrix. One set of tools for this
+purpose consists of sampling inequalities that express the
+low-rank approximability of a kernel matrix in terms of the
+fill distance of the underlying domain (Narcowich et al.,
+2005; Rieger & Zwicknagl, 2008; Fuselier & Wright, 2012;
+Altschuler et al., 2019). We suspect such tools will also yield
+improved runtime and error guarantees under additional
+smoothness or manifold (Zhu et al., 2018) assumptions on
+the attention inputs.
+9
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Impact Statement
+By improving the trade-off between resource consumption
+and model quality, WILDCAT and COMPRESSKV have the
+potential to reduce energy costs, to extend model access
+to resource-constrained settings, and to facilitate scientific
+discovery. However, we caution that any approximate at-
+tention tool should be deployed responsibly and only after
+evaluating the suitability and safety of the associated model.
+Acknowledgments
+The authors thank Insu Han for sharing his code, model set-
+tings, and valuable advice concerning the image generation
+and image classification benchmarks. TS was supported
+by an EPSRC-DTP scholarship, partially funded by the De-
+partment of Mathematics at Imperial College London. TS
+thanks G-Research for financial support to attend the con-
+ference. Part of this research was conducted during TS’s
+internship at Microsoft Research New England.
+References
+Alman, J. and Song, Z. Fast attention requires bounded
+entries. Advances in Neural Information Processing Sys-
+tems, 36:63117–63135, 2023. (Cited on pages 1, 2, and 6.)
+Altschuler, J., Bach, F., Rudi, A., and Niles-Weed, J.
+Massively scalable Sinkhorn distances via the nyström
+method. Advances in Neural Information Processing
+Systems, 32, 2019. (Cited on page 9.)
+Aronszajn, N. Theory of reproducing kernels. Transactions
+of the American Mathematical Society, 68(3):337–404,
+1950. (Cited on page 6.)
+Bai, Y., Lv, X., Zhang, J., Lyu, H., Tang, J., Huang, Z., Du,
+Z., Liu, X., Zeng, A., Hou, L., Dong, Y., Tang, J., and
+Li, J. Longbench: A bilingual, multitask benchmark for
+long context understanding. In Proceedings of the 62nd
+Annual Meeting of the Association for Computational
+Linguistics (Volume 1: Long papers), pp. 3119–3137,
+2024. (Cited on pages 8 and 9.)
+Brock, A., Donahue, J., and Simonyan, K. Large scale
+GAN training for high fidelity natural image synthesis. In
+International Conference on Learning Representations,
+2019. (Cited on page 7.)
+Cai, Z., Zhang, Y., Gao, B., Liu, Y., Li, Y., Liu, T., Lu, K.,
+Xiong, W., Dong, Y., Hu, J., and Xiao, W. Pyramidkv:
+Dynamic KV cache compression based on pyramidal in-
+formation funneling. In Second Conference on Language
+Modeling, 2025. (Cited on page 9.)
+Carrell, A. M., Gong, A., Shetty, A., Dwivedi, R., and
+Mackey, L. Low-rank thinning. In Forty-second Interna-
+tional Conference on Machine Learning, 2025. (Cited on
+pages 1, 5, 6, 7, and 26.)
+Chen, B., Dao, T., Winsor, E., Song, Z., Rudra, A., and Ré,
+C. Scatterbrain: Unifying sparse and low-rank attention.
+Advances in Neural Information Processing Systems, 34:
+17413–17426, 2021a. (Cited on page 1.)
+Chen, Y., Zeng, Q., Ji, H., and Yang, Y. Skyformer: Re-
+model self-attention with Gaussian kernel and Nyström
+method. Advances in Neural Information Processing
+Systems, 34:2122–2135, 2021b. (Cited on page 6.)
+Chen, Y., Epperly, E. N., Tropp, J. A., and Webber, R. J.
+Randomly pivoted Cholesky: Practical approximation of
+a kernel matrix with few entry evaluations. Communica-
+tions on Pure and Applied Mathematics, 2022a. (Cited on
+pages 1, 3, and 15.)
+Chen, Y., Zeng, Q., Hakkani-Tur, D., Jin, D., Ji, H., and
+Yang, Y. Sketching as a tool for understanding and accel-
+erating self-attention for long sequences. In Proceedings
+of the 2022 Conference of the North American Chapter of
+the Association for Computational Linguistics: Human
+Language Technologies, pp. 5187–5199, 2022b. (Cited on
+page 6.)
+Choromanski, K., Likhosherstov, V., Dohan, D., Song, X.,
+Gane, A., Sarlós, T., Hawkins, P., Davis, J., Mohiuddin,
+A., Kaiser, L., Belanger, D., Colwell, L. J., and Weller, A.
+Rethinking attention with performers. In International
+Conference on Learning Representations, 2021. (Cited on
+pages 1 and 9.)
+Christmann, A. and Steinwart, I. Support Vector Machines.
+Springer New York, NY, 2008. (Cited on page 14.)
+Cotter, A., Keshet, J., and Srebro, N.
+Explicit ap-
+proximations of the Gaussian kernel.
+arXiv preprint
+arXiv:1109.4603, 2011. (Cited on page 17.)
+Dao, T. Flashattention-2: Faster attention with better paral-
+lelism and work partitioning. In International Conference
+on Learning Representations, volume 2024, pp. 35549–
+35562, 2024. (Cited on page 9.)
+Deng, J., Dong, W., Socher, R., Li, L.-J., Li, K., and Fei-Fei,
+L. Imagenet: A large-scale hierarchical image database.
+In 2009 IEEE Conference on Computer Vision and Pat-
+tern Recognition, pp. 248–255. IEEE, 2009. (Cited on
+page 7.)
+Devlin, J., Chang, M.-W., Lee, K., and Toutanova, K. Bert:
+Pre-training of deep bidirectional transformers for lan-
+guage understanding. In Proceedings of the 2019 Confer-
+ence of the North American Chapter of the Association for
+Computational Linguistics: Human Language Technolo-
+gies, Volume 1 (Long and Short Papers), pp. 4171–4186,
+2019. (Cited on page 1.)
+10
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Devoto, A., Jeblick, M., and Jégou, S.
+Expected at-
+tention: KV cache compression by estimating atten-
+tion from future queries distribution.
+arXiv preprint
+arXiv:2510.00636, 2025. (Cited on page 9.)
+Dwivedi, R. and Mackey, L. Generalized kernel thinning. In
+International Conference on Learning Representations,
+2022. (Cited on page 6.)
+Dwivedi, R. and Mackey, L. Kernel thinning. Journal of
+Machine Learning Research, 25(152):1–77, 2024. (Cited
+on page 6.)
+Epperly, E. and Moreno, E. Kernel quadrature with ran-
+domly pivoted Cholesky. Advances in Neural Informa-
+tion Processing Systems, 36:65850–65868, 2023. (Cited
+on pages 3, 6, and 15.)
+Epperly, E. N., Tropp, J. A., and Webber, R. J. Embrace
+rejection: Kernel matrix approximation by accelerated
+randomly pivoted Cholesky. SIAM Journal on Matrix
+Analysis and Applications, 46(4):2527–2557, 2025. (Cited
+on page 9.)
+Esser, P., Rombach, R., and Ommer, B. Taming transformers
+for high-resolution image synthesis. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pp. 12873–12883, 2021. (Cited on page 1.)
+Fuselier, E. and Wright, G. B. Scattered data interpolation
+on embedded submanifolds with restricted positive defi-
+nite kernels: Sobolev error estimates. SIAM Journal on
+Numerical Analysis, 50(3):1753–1776, 2012. (Cited on
+page 9.)
+Gong, A., Choi, K., and Dwivedi, R. Supervised kernel
+thinning. Advances in Neural Information Processing
+Systems, 37:6267–6322, 2024. (Cited on page 6.)
+Han, I., Jayaram, R., Karbasi, A., Mirrokni, V., Woodruff,
+D., and Zandieh, A. Hyperattention: Long-context at-
+tention in near-linear time. In International Conference
+on Learning Representations, volume 2024, pp. 39310–
+39325, 2024. (Cited on pages 1, 5, 9, and 27.)
+Han, I., Kapralov, M., Kochetkova, E., Sheth, K., and
+Zandieh, A. Streaming attention approximation via dis-
+crepancy theory. arXiv preprint arXiv:2502.07861, 2025.
+(Cited on pages 1, 5, 9, and 27.)
+Hayakawa, S., Oberhauser, H., and Lyons, T. Positively
+weighted kernel quadrature via subsampling. Advances in
+Neural Information Processing Systems, 35:6886–6900,
+2022. (Cited on page 6.)
+Heusel, M., Ramsauer, H., Unterthiner, T., Nessler, B., and
+Hochreiter, S. GANs trained by a two time-scale update
+rule converge to a local nash equilibrium. Advances in
+Neural Information Processing Systems, 30, 2017. (Cited
+on page 7.)
+Jumper, J., Evans, R., Pritzel, A., Green, T., Figurnov, M.,
+Ronneberger, O., Tunyasuvunakool, K., Bates, R., Zidek,
+A., Potapenko, A., Bridgland, A., Meyer, C., Kohl, S.,
+Ballard, A., Cowie, A., Romera-Paredes, B., Nikolov,
+S., Jain, R., Adler, J., and Hassabis, D. Highly accurate
+protein structure prediction with alphafold. Nature, 596
+(7873):583–589, 2021. (Cited on page 1.)
+Keles, F. D., Wijewardena, P. M., and Hegde, C. On the
+computational complexity of self-attention. In Interna-
+tional Conference on Algorithmic Learning Theory, pp.
+597–619. PMLR, 2023. (Cited on pages 2 and 6.)
+Kitaev, N., Kaiser, L., and Levskaya, A. Reformer: The
+efficient transformer. In International Conference on
+Learning Representations, 2020. (Cited on page 1.)
+Li, L., Dwivedi, R., and Mackey, L. Debiased distribution
+compression. In Proceedings of the 41st International
+Conference on Machine Learning, pp. 27675–27731,
+2024a. (Cited on page 6.)
+Li, Y., Huang, Y., Yang, B., Venkitesh, B., Locatelli, A., Ye,
+H., Cai, T., Lewis, P., and Chen, D. Snapkv: Llm knows
+what you are looking for before generation. Advances
+in Neural Information Processing Systems, 37:22947–
+22970, 2024b. (Cited on page 9.)
+Lóczi, L. Guaranteed-and high-precision evaluation of the
+lambert w function. Applied Mathematics and Computa-
+tion, 433:127406, 2022. (Cited on page 29.)
+Mirsky, L. Symmetric gauge functions and unitarily in-
+variant norms.
+The Quarterly Journal of Mathemat-
+ics, 11(1):50–59, 01 1960.
+ISSN 0033-5606.
+doi:
+10.1093/qmath/11.1.50.
+URL https://doi.org/
+10.1093/qmath/11.1.50. (Cited on page 16.)
+Musco, C. and Musco, C. Recursive sampling for the Nys-
+tröm method. Advances in Neural Information Processing
+Systems, 30, 2017. (Cited on page 9.)
+Narcowich, F., Ward, J., and Wendland, H. Sobolev bounds
+on functions with scattered zeros, with applications to
+radial basis function surface fitting. Mathematics of Com-
+putation, 74(250):743–763, 2005. (Cited on page 9.)
+Orabona, F. A modern introduction to online learning. arXiv
+preprint arXiv:1912.13213, 2019. (Cited on pages 25, 26,
+and 29.)
+Paszke, A., Gross, S., Massa, F., Lerer, A., Bradbury, J.,
+Chanan, G., Killeen, T., Lin, Z., Gimelshein, N., Antiga,
+L., Desmaison, A., Köpf, A., Yang, E., DeVito, Z., Rai-
+son, M., Tejani, A., Chilamkurthy, S., Steiner, B., Fang,
+11
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+L., Bai, J., and Chintala, S. PyTorch: an imperative
+style, high-performance deep learning library. Curran
+Associates Inc., Red Hook, NY, USA, 2019. (Cited on
+page 7.)
+Price,
+G. B.
+The Inverse-Function Theorem,
+pp.
+237–262.
+Springer New York, New York, NY,
+1984.
+ISBN 978-1-4612-5228-3.
+doi:
+10.1007/
+978-1-4612-5228-3_5. URL https://doi.org/10.
+1007/978-1-4612-5228-3_5. (Cited on page 21.)
+Qwen, :, Yang, A., Yang, B., Zhang, B., Hui, B., Zheng, B.,
+Yu, B., Li, C., Liu, D., Huang, F., Wei, H., Lin, H., Yang,
+J., Tu, J., Zhang, J., Yang, J., Yang, J., Zhou, J., Lin, J.,
+Dang, K., Lu, K., Bao, K., Yang, K., Yu, L., Li, M., Xue,
+M., Zhang, P., Zhu, Q., Men, R., Lin, R., Li, T., Tang,
+T., Xia, T., Ren, X., Ren, X., Fan, Y., Su, Y., Zhang, Y.,
+Wan, Y., Liu, Y., Cui, Z., Zhang, Z., and Qiu, Z. Qwen2.5
+technical report. arXiv preprint arXiv:2412.15115, 2024.
+(Cited on page 7.)
+Radford, A., Narasimhan, K., Salimans, T., and Sutskever,
+I. Improving language understanding by generative pre-
+training. OpenAI, 2018. (Cited on page 1.)
+Rieger, C. and Zwicknagl, B. Sampling inequalities for
+infinitely smooth functions, with applications to interpo-
+lation and machine learning. Advances in Computational
+Mathematics, pp. 103, 2008. (Cited on page 9.)
+Robbins, H. A remark on Stirling’s formula. The Amer-
+ican Mathematical Monthly, 62(1):26–29, 1955. ISSN
+00029890, 19300972.
+URL http://www.jstor.
+org/stable/2308012. (Cited on page 18.)
+Rudi, A., Calandriello, D., Carratino, L., and Rosasco, L.
+On fast leverage score sampling and optimal learning.
+Advances in Neural Information Processing Systems, 31,
+2018. (Cited on page 9.)
+Salimans, T., Goodfellow, I., Zaremba, W., Cheung, V.,
+Radford, A., and Chen, X.
+Improved techniques for
+training gans. Advances in Neural Information Processing
+Systems, 29, 2016. (Cited on page 7.)
+Shetty, A., Dwivedi, R., and Mackey, L. Distribution com-
+pression in near-linear time. In Tenth International Con-
+ference on Learning Representations (ICLR 2022)., 2022.
+(Cited on page 6.)
+Tsai, Y.-H. H., Bai, S., Yamada, M., Morency, L.-P., and
+Salakhutdinov, R. Transformer dissection: An unified
+understanding for transformer’s attention via the lens of
+kernel. In Proceedings of the Conference on Empirical
+Methods in Natural Language Processing, 2019. (Cited
+on page 9.)
+Vaswani, A., Shazeer, N., Parmar, N., Uszkoreit, J., Jones,
+L., Gomez, A. N., Kaiser, Ł., and Polosukhin, I. Atten-
+tion is all you need. Advances in Neural Information
+Processing Systems, 30, 2017. (Cited on page 1.)
+Veliˇckovi´c, P., Perivolaropoulos, C., Barbero, F., and Pas-
+canu, R. Softmax is not enough (for sharp size generalisa-
+tion). In International Conference on Machine Learning,
+pp. 61190–61211. PMLR, 2025. (Cited on page 8.)
+Williams, C. and Seeger, M. Using the Nyström method to
+speed up kernel machines. Advances in Neural Informa-
+tion Processing Systems, 13, 2000. (Cited on page 2.)
+Xiao, G., Tian, Y., Chen, B., Han, S., and Lewis, M. Ef-
+ficient streaming language models with attention sinks.
+In The Twelfth International Conference on Learning
+Representations, 2024. (Cited on page 9.)
+Xiong, Y., Zeng, Z., Chakraborty, R., Tan, M., Fung, G.,
+Li, Y., and Singh, V. Nyströmformer: A Nyström-based
+algorithm for approximating self-attention. In Proceed-
+ings of the AAAI Conference on Artificial Intelligence,
+volume 35, pp. 14138–14148, 2021. (Cited on page 6.)
+Yuan, L., Chen, Y., Wang, T., Yu, W., Shi, Y., Jiang, Z.-
+H., Tay, F. E., Feng, J., and Yan, S. Tokens-to-token vit:
+Training vision transformers from scratch on imagenet. In
+Proceedings of the IEEE/CVF International Conference
+on Computer Vision, pp. 558–567, 2021. (Cited on page 7.)
+Zandieh, A., Han, I., Daliri, M., and Karbasi, A. Kdeformer:
+Accelerating transformers via kernel density estimation.
+In International Conference on Machine Learning, pp.
+40605–40623. PMLR, 2023. (Cited on pages 1, 5, and 27.)
+Zhu, W., Qiu, Q., Huang, J., Calderbank, R., Sapiro, G.,
+and Daubechies, I. Ldmnet: Low dimensional manifold
+regularized neural networks. In Proceedings of the IEEE
+Conference on Computer Vision and Pattern Recognition,
+pp. 2743–2751, 2018. (Cited on page 9.)
+12
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Appendix Contents
+A Proof of Lem. 1: Approximate attention guarantee
+13
+B
+Background on Reproducing Kernel Hilbert Spaces
+14
+C Proof of Lem. 2: Nyström guarantee
+14
+D Proof of Thm. 1: RPNYS guarantee
+15
+E
+Proof of Lem. 3: Taylor guarantee
+17
+F
+Proof of Lem. F.1: Bounds for the binomial coefficient
+18
+G Choosing a Rescaling Parameter for Keys and Queries
+18
+H Proof of Thm. 2: WILDCAT guarantee
+22
+I
+Proof of Cor. 2: Refined super-polynomial error decay in near-linear time
+23
+J
+Proof of Tab. 1: Practical approximation guarantees
+25
+K Proof of Prop. K.1: Recursive update of kernel inverse
+28
+L
+Properties of the Lambert W Function
+28
+M Supplementary Experiment Details
+30
+A. Proof of Lem. 1: Approximate attention guarantee
+Introduce the shorthand Amin
+≜
+mini∈[m],l∈[n] Ail.
+Since D−1A is a row-stochastic matrix, and bO
+=
+clip( bD−1 bAV, vmin, vmax) we immediately have the upper bound
+∥O −bO∥max ≤∥vmax −vmin∥max ≤2∥V∥max.
+We now consider two cases. First suppose that ∥A −bA∥2,∞≥√nAmin. Then
+3
+√n ∥A−b
+A∥2,∞
+Amin
+≥3 > 2, so the advertised
+bound (2) holds.
+Next suppose that ∥A −bA∥2,∞< √nAmin. In this case, bD has all positive entries as, for each i ∈[m],
+bDii = Dii + bDii −Dii = e⊤
+i A1n + e⊤
+i ( bA −A)1n ≥n min
+l∈[n] Ail −∥bA −A∥2,∞∥1n∥2 > 0,
+where we have used Hölder’s inequality and the definition of ∥·∥2,∞.
+Now consider the decomposition
+O −bO = (D−1AV −D−1 bD bO) + (D−1 bD bO −bO) = D−1(AV −bD bO) + (D−1 −bD−1) bD bO.
+(7)
+Using Hölder’s inequality, the definition of ∥·∥2,∞, and the clipping of bO, we find that, for each i ∈[m] and j ∈[n],
+|((D−1 −bD−1) bD bO)ij| = |(D−1( bD −D) bO)ij| = |e⊤
+i ( bA −A)1n|
+e⊤
+i A1n
+| bOij| ≤
+1
+√n∥A −bA∥2,∞∥V∥max
+Amin
+.
+(8)
+13
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Next, since bD has positive entries, we can write
+bD bO = clip( bAV, bDvmin, bDvmax),
+AV = clip(AV, Dvmin, Dvmax),
+and therefore, by the triangle inequality, Hölder’s inequality, and the definition of ∥·∥2,∞
+∥AV −bD bO∥max ≤∥clip(AV, Dvmin, Dvmax) −clip(AV, bDvmin, bDvmax)∥max
+(9)
++ ∥clip(AV, bDvmin, bDvmax) −clip( bAV, bDvmin, bDvmax)∥max
+≤∥D −bD∥max∥V∥max +
+max
+i∈[m],j∈[n] |e⊤
+i (A −bA)Vej|
+≤√n∥A −bA∥2,∞∥V∥max + max
+j∈[n] ∥A −bA∥2,∞∥Vej∥2 ≤2√n∥A −bA∥2,∞∥V∥max.
+Finally, since ∥D−1∥max ≤1/(nAmin), we conclude that ∥O −bO∥max ≤
+3
+√n ∥A−b
+A∥2,∞∥V∥max
+Amin
+from (7), (8) and (9).
+B. Background on Reproducing Kernel Hilbert Spaces
+A function h : Rd × Rd →R is called a kernel if there exists a Hilbert space (H, ⟨·, ·⟩H) and a (feature) map Φ : Rd →H
+such that h(x, y) = ⟨Φ(x), Φ(y)⟩H (Christmann & Steinwart, 2008, Definition 4.1). The function h is a kernel function if
+and only if for every dataset D ⊆Rd the data-matrix H ≜h(D, D) is symmetric and positive semi-definite (Christmann
+& Steinwart, 2008, Theorem 4.16). In particular, the exponential kernel h(x, y) = exp(β⟨x, y⟩) for β > 0 is a kernel
+function.
+We will mostly deal with finite-dimensional subspaces of H. Specifically, for a subset C ⊆Rd, the span of feature maps
+evaluated at the C defines a finite-dimensional sub-space of H:
+HC ≜{Φ(xl) | xl ∈C} ⊆H
+Hence, we can define a projection operator
+PC : H →HC,
+Φ(y) 7→Φ(C)⟨Φ(C), Φ(C)⟩+
+H⟨Φ(C), Φ(y)⟩H ,
+where ⟨Φ(C), Φ(y)⟩H = h(C, y), H+ denotes the pseudo-inverse of H and Φ(C) = P
+xl∈C Φ(xl).
+We identify
+⟨Φ(C), Φ(C)⟩H = h(C, C). Consequently, the inner product on this sub-space reads
+⟨PCΦ(x), PCΦ(y)⟩HC = h(x, C)h(C, C)+h(C, y) ≜hnys(x, y) .
+This is the so-called Nyström projection of the kernel h which we will heavily employ in the following. The immediate
+consequence is that hres ≜h −hnys is also a kernel function associated with the orthogonal complement of HC in H. In
+particular, the Cauchy-Schwarz inequality holds in both sub-spaces:
+hnys(x, y) ≤
+q
+hnys(x, x)
+q
+hnys(y, y) ,
+hres(x, y) ≤
+p
+hres(x, x)
+p
+hres(y, y) .
+C. Proof of Lem. 2: Nyström guarantee
+Let [Q; K] denote the row-wise concatenation of Q and K. Then, using the variational formulation of ∥·∥2,∞, the
+positive-definiteness of the residual kernel matrix hres([Q; K], [Q; K]), and Cauchy-Schwarz, we find that
+∥A −bA∥2,∞= ∥hres(Q, K)∥2,∞= max
+i∈[m]
+sup
+u:∥u∥2=1
+e⊤
+i hres(Q, K)u
+= max
+i∈[m]
+sup
+u:∥u∥2=1
+[ei; 0n]⊤hres([Q; K], [Q; K])[0m; u]
+≤max
+i∈[m]
+sup
+u:∥u∥2=1
+q
+[ei; 0n]⊤hres([Q; K], [Q; K])[ei; 0n]
+q
+[0m; u]⊤hres([Q; K], [Q; K])[0m; u]
+= max
+i∈[m]
+sup
+u:∥u∥2=1
+q
+e⊤
+i hres(Q, Q)ei
+q
+u⊤hres(K, K)u =
+q
+exp(β∥Q∥2
+2,∞) · ∥hres(K, K)∥op.
+14
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+D. Proof of Thm. 1: RPNYS guarantee
+The H estimate bHr ≜h(K, KS)W produced by RPNYS is identical to that produced by the randomly pivoted Cholesky
+(RPC) algorithm studied in Epperly & Moreno (2023). Hence, Thm. 7 of Epperly & Moreno (2023) already states a slightly
+looser upper bound on E∥H −bHr∥op. We revisit the arguments of Epperly & Moreno (2023, Thm. 7) to derive the refined
+bound in Thm. 1.
+We begin by computing the expected value of the residual kernel matrix after one iteration of RPNYS. Suppose s is sampled
+according to the pr pivoting distribution (3), and let S′ = S ∪{s}. Then improvement of bH(r+1) over bHr is given by
+bH(r+1) −bHr = h(K, KS′)g g⊤h(KS′, K)
+= (hr
+nys(K, ks) −h(K, ks))(hr
+nys(K, ks) −h(K, ks))⊤
+hrres(ks, ks)
+= hr
+res(K, ks)hr
+res(ks, K)⊤
+hrres(ks, ks)
+.
+Defining the residual kernel matrices Hq
+res ≜H −bHq for q ∈{r, r + 1}, we therefore have
+E
+h
+H(r+1)
+res
+i
+= E
+h
+H −bHr + bHr −bH(r+1)i
+= E
+
+Hr
+res −hr
+res(K, xs)hr
+res(xs, K)
+hrres(xs, xs)
+
+= Hr
+res −
+Hr
+res
+2
+tr(Hrres) .
+Using this identity one obtains the following lemma:
+Lemma D.1 (Iterated expected residual bound). Consider the map Φ(A) = A −
+A2
+tr(A) defined for symmetric positive
+definite matrices A. It holds that
+E∥H −bHr∥op ≤λ1(Φr(H)) .
+Proof. Using the tower-property of conditional expectations we have
+E
+h
+H −bHri
+= E
+h
+E
+h
+H −bHr | H(r−1)ii
+= E
+h
+Φ(H −bH(r−1))
+i
+⪯Φ
+
+E
+h
+H −bH(r−1)i
+where in the final step we used Jensen’s inequality and the concavity of Φ (Chen et al., 2022a, Lem. 5.3). By the same
+lemma, Φ is monotone in the sense that A ⪯B =⇒Φ(A) ⪯Φ(B), and we can thus iterate the argument and conclude
+E
+h
+H −bHri
+⪯Φr(H). We now have for any k ∈Rn with ∥k∥2 ≤1
+E
+h
+k⊤(H −bHr)k
+i
+= k⊤E
+h
+H −bHri
+k ≤k⊤Φr(H)k ≤λ1(Φr(H)) .
+Our proof will also make use of a second lemma that bounds the maximum eigenvalue of Φr(H) in terms of an ordinary
+differential equation.
+Lemma D.2 (Differential equation bound). Let q ∈[n] be arbitrary. Then, λ1(Φr(H)) ≤η(r), where η is the decreasing
+solution of the ordinary differential equation
+dη(t)
+dt
+= −
+η(t)2
+qη(t) + Pn
+l=q+1 λl(H)
+with
+η(0) = λ1(H) .
+(10)
+Proof. We follow the proof of Epperly & Moreno (2023, Thm. 7). Firstly, the ordered eigenvalues of Φr(H) are non-negative
+and satisfy the following recurrence relation:
+λi(Φr(H)) = λi(Φr−1(H)) −
+λi(Φr−1(H))
+2
+Pn
+l=1 λl(Φr−1(H)) .
+(11)
+It follows that λi(Φr(H)) ≤λi(Φr−1(H)). In addition, one can show from this that λi+1(Φr(H)) ≤λi(Φr(H)), i.e., the
+recurrence relation preserves the ordering of the eigenvalues (Epperly & Moreno, 2023, proof of Thm. 7). Using these two
+facts, one can bound the trace of Φr−1(H) as
+n
+X
+i=1
+λi(Φr−1(H)) ≤qλ1(Φr−1(H)) +
+n
+X
+i=q+1
+λi(H) .
+15
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Plugging this into (11) yields
+λ1(Φr(H)) ≤λ1(Φr−1(H)) −
+λ1(Φr−1(H))2
+qλ1(Φr−1(H)) + Pn
+i=q+1 λi(H) .
+Let now η(t) be the solution to the ordinary differential equation in (10). Since dη(t)/dt is negative, the solution η(t) is
+monotonically decreasing. Since additionally, x 7→−
+x2
+qx+Pn
+i=q+1 λi(H) is decreasing it follows that dη(t)/dt is decreasing
+and consequently
+η(r + 1) = η(r) +
+Z r+1
+r
+dη(t)
+dt dt ≤η(r) −
+η(r)2
+qη(r) + Pn
+i=q+1 λi(H) .
+Finally, we notice that the function
+x 7→φ(x) ≜x −
+x2
+qx + Pn
+i=q+1 λi(H)
+is monotonically increasing in x for any q ≥1. Hence, we conclude inductively from λ1(H) ≤η(0), λ1(Φr+1(H)) ≤
+φ(λ1(Φr(H))), η(r + 1) ≤φ(η(r)), and the monotonicity of φ that λ1(Φr(H)) ≤η(r) for all r ∈N.
+Finally, we will use a variant of the Eckart-Young-Mirsky (Mirsky, 1960) theorem for the trace norm:
+Lemma D.3 (Eckart-Young-Mirsky for nuclear norm). Let A be positive semi-definite and let λ1(A) ≥λ2(A) ≥· · · ≥
+λn(A) ≥0 be the ordinally sorted eigenvalues of A. Then,
+n
+X
+i=q+1
+λi(A) =
+min
+rank(Φ)≤q
+ΦΦ⊤⪯A
+tr(A −ΦΦ⊤)
+Proof. Let Pq(A) be the best rank q approximation of A. By the Eckart-Young-Mirsky theorem for the spectral norm it
+holds for i = 1, 2, . . . , n that
+λ1(A −Pq(A)) = λq+1(A)
+and consequently for any ΦΦ⊤⪯A
+n
+X
+i=1
+λi(A −ΦΦ⊤) =
+n
+X
+i=1
+λ1(A −ΦΦ⊤−Pi−1(A −ΦΦ⊤)) .
+Next, we use that the matrix ΦΦ⊤+ Pi−1(A −ΦΦ⊤) is at most a matrix of rank q + i −1. Thus, we get
+λ1(A −ΦΦ⊤−Pi−1(A −ΦΦ⊤)) ≥λ1(A −Pq+i−1(A)) = λq+i(A)
+Consequently, it follows
+n
+X
+i=1
+λi(A −ΦΦ⊤) ≥
+n
+X
+i=1
+λq+i(A) =
+n
+X
+i=q+1
+λi(A) .
+We now conclude with a proof of the theorem statement:
+Proof of Thm. 1: RPNYS guarantee
+Proof. From Lem. D.1 and Lem. D.2 we have after r iterations of RPNYS
+E∥H −bHr∥op ≤λ1(Φr(H)) ≤η(r) .
+Next, we find a time parameter rε such that η(rε) = ε. By a separation of variables we have for q ∈[n]
+rε =
+Z ε
+λ1(H)
+ 
+−
+qη + Pn
+i=q+1 λi(H)
+η2
+!
+dη = q log
+λ1(H)
+ε
+
++
+
+
+n
+X
+i=q+1
+λi(H)
+
+
+1
+ε −
+1
+λ1(H)
+
+From Lem. D.3 we have that Pn
+i=q+1 λi(H) ≤tr(H −T) for any T ⪯H with rank(T) = q. Since η is decreasing in its
+argument, and r ≥rε, we have η(r) ≤η(rε) = ε yielding the claim.
+16
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+E. Proof of Lem. 3: Taylor guarantee
+The guarantees of RPNYS depend on the low-rank approximability of H through rank(T) and tr(H −T) for T ⪯H. We
+determine explicit expressions for these to quantities via a Taylor approximation of the exponential kernel. For a dataset
+K = (kl)l∈[n], define the kernel matrix H ≜h(K, K), where h(k1, k2) ≜exp(β⟨k1, k2⟩) is the exponential kernel. To
+construct a suitable low-rank approximation, we find the polynomial expansion of the exponential kernel following Cotter
+et al. (2011). We use the notation of multi-indices α ∈Nd
+0:
+|α| = α1 + α2 + · · · + αd
+and
+
+s
+α
+
+=
+s!
+α1!α2! . . . αd! .
+Lemma E.1 (Exponential kernel feature expansion). The exponential kernel has the following expansion into features of
+rank one:
+exp(β⟨k1, k2⟩) =
+∞
+X
+s=0
+X
+|α|=s
+ϕα(k1)ϕα(k2)
+with
+ϕα(k) =
+s
+1
+|α|!
+|α|
+α
+
+β|α|kα
+Proof. A Taylor expansion of the exponential shows
+h(k, k′) =
+∞
+X
+s=0
+1
+s!
+
+
+d
+X
+j=1
+βkjk′
+j
+
+
+s
+=
+∞
+X
+s=0
+1
+s!
+
+X
+|α|=s
+s
+α
+
+βskαk′α
+
+=
+∞
+X
+s=0
+X
+|α|=s
+1
+s!
+s
+α
+
+βskαk′α .
+We then have the following low-rank approximation result for H = h(K, K):
+Lemma E.2 (Error from Taylor polynomial truncation). Let Ts be the order s Taylor approximation of the exponential
+kernel with entries Ts
+il ≜P
+|α|≤s ϕα(ki)ϕα(kl). Then, Ts has rank ≤
+ s+d
+d
+
+and satisfies Ts ⪯H. Furthermore, the
+Taylor residual satisfies
+tr(H −Ts) ≤n exp(β∥K∥2
+2,∞)
+ 
+eβ∥K∥2
+2,∞
+s + 1
+!s+1
+.
+Proof. By definition, Ts
+il is the sum of at most #{α ∈Nd
+0 | |α| ≤s} =
+ s+d
+d
+
+rank one matrices. We bound the trace by the
+worst case approximation error of any of the entries of H:
+tr(H −Ts) ≤n max
+i,l∈[n]|h(ki, kl) −Ts
+il| .
+Without loss of generality let this maximum be attained for ki, kl where i, l ∈[n]. By Taylor’s theorem, the error between
+the exponential kernel and it’s rank s approximation is bounded by
+
+exp(β⟨ki, kl⟩) −
+X
+|α|≤s
+ϕα(k1)ϕα(k2)
+
+=
+∞
+X
+i=s+1
+1
+i!(β⟨ki, kl⟩)i ≤exp(β⟨ki, kl⟩)
+(s + 1)!
+ β∥K∥2
+2,∞
+s+1
+≤exp(β⟨ki, kl⟩)
+ 
+eβ∥K∥2
+2,∞
+s + 1
+!s+1
+where we first invoked the bound of the Taylor residual of the exponential function on R, and afterwards used the lower
+bound of the factorial n! > (n/e)n. Hence, we obtain for the polynomial approximation up to order s:
+|h(ki, kl) −Ts
+il| ≤exp(β⟨ki, kl⟩)
+ 
+eβ∥K∥2
+2,∞
+s + 1
+!s+1
+≤exp(β∥K∥2
+2,∞)
+ 
+eβ∥K∥2
+2,∞
+s + 1
+!s+1
+.
+17
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+We are now in the position to invert the bound on the trace-norm, which is the main result of this section:
+Proof of Lem. 3: Taylor guarantee
+Proof. First, assume τ = 1 such that Hτ = H. Define z ≜log(n exp(βR2
+K)/ε) and write
+˜s ≜eβR2
+K exp
+
+W0
+
+z
+eβR2
+K
+
+,
+We use the identities (eβR2
+K/˜s)˜s = exp(˜s log(eβR2
+K/˜s)) and z = exp(W0(z))W0(z) to compute
+exp
+
+˜s log
+eβR2
+K
+˜s
+
+= exp
+
+−eβR2
+K exp
+
+W0
+
+z
+eβR2
+K
+
+W0
+
+z
+eβR2
+K
+
+= exp(−z) =
+ε
+n exp(βR2
+K) .
+Next, let s ≜⌊˜s⌋. Note that t 7→(eβR2
+K/t)t is maximised at t = βR2
+K and decreasing for t > βR2
+K. Furthermore,
+˜s ≥βR2
+K by definition. Hence,
+n exp(βR2
+K)
+eβR2
+K
+s + 1
+s+1
+≤n exp(βR2
+K)
+eβR2
+K
+˜s
+˜s
+= n exp(βR2
+K) exp(−z) = ε .
+Thus, the claim follows from Lem. E.2 and a rescaling by τ k →k/τ, H →Hτ, RK →RK/τ.
+F. Proof of Lem. F.1: Bounds for the binomial coefficient
+Since rank(Ts) ≤
+ s+d
+d
+
+by Lem. E.2, the result follows immediately from the following more precise bound on the
+binomial coefficient:
+Lemma F.1 (Bounds for the binomial coefficient). For any s, d ∈N, it holds
+s + d
+d
+
+≤
+1
+√
+2π
+r
+1
+s + 1
+d exp
+
+(s + d)Ent
+
+s
+s + d
+
+with Ent(p) = −p log(p) −(1 −p) log(1 −p).
+Proof. We have by Robbin’s version of Stirlings formula (Robbins, 1955):
+√
+2πn
+n
+e
+n
+e
+1
+12n+1 ≤n! ≤
+√
+2πn
+n
+e
+n
+e
+1
+12n
+for all
+n ∈N.
+Thus, invoking these bounds shows in a direct calculation
+s + d
+d
+
+= (s + d)!
+s! d!
+≤
+√
+2π
+√
+s + d(s + d)s (s + d)d
+2π
+√
+sdss dd
+=
+1
+√
+2π
+r
+1
+d + 1
+s
+
+1 + s
+d
+d
+1 + d
+s
+s
+.
+Finally, we identify that
+
+1 + s
+d
+d
+1 + d
+s
+s
+= exp
+
+(s + d)Ent
+
+s
+s + d
+
+.
+G. Choosing a Rescaling Parameter for Keys and Queries
+In this section we describe a rescaling rule of the form q 7→qτ, k 7→k/τ, which we use in our empirical and theoretical
+results. The key idea is the following: Suppose we perform the rescaling prescribed above and define the approximate
+attention matrix as the Nyström approximation obtained from rescaled queries and keys:
+bAτ ≜h(τq, τ −1KS)h(τ −1KS, τ −1KS)−1h(τ −1KS, τ −1K) .
+(12)
+18
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+By Lem. 2, we find for RPNYS applied to Hτ ≜h(τ −1K, τ −1K):
+∥A −bAτ∥2,∞≤exp
+τ 2β
+2 R2
+Q
+q
+∥Hτ −bHτ∥op .
+Increasing τ makes the matrix Hτ increasingly low-rank approximable. Note that in the extreme case, Hτ
+τ→∞
+−−−−→1n1⊤
+n
+becomes a rank one matrix. On the other hand, increasing τ comes at the cost of the error inflation factor exp
+  τ 2β
+2 R2
+Q
+
+.
+We therefore aspire to strike a balance between the low-rank approximability of Hτ and the control of exp
+  τ 2β
+2 R2
+Q
+
+. We
+start the analysis by characterising the rowwise approximation error of A in terms of the ratio RQ/RK and τ. We combine
+Lem. 2, Thm. 1, and Lem. 3 to obtain the following rowwise approximation guarantee for Al = exp(βq⊤kl):
+Lemma G.1 (Rescaling guarantee). Let KS ⊆K and W be the coreset and Nyström weights outputted by RPNYS for the
+kernel function hτ(k1, k2) = exp
+
+β
+τ 2 ⟨k1, k2⟩
+
+. Define the associated rank-r Nyström approximation bAr
+τ ≜h(q, KS)W
+of A. Then,
+E∥A −bAr
+τ∥2,∞≤ε
+for any
+r ≥
+s(ε) + d
+d
+
+(log(∥H∥op exp(βτ 2R2
+Q)/ε2) + 1
+(13)
+provided
+s(ε) ≥
+$
+eβRQRK
+1
+e(ρ2 + b(ε)ρ + 1)
+ρW0
+  1
+e(ρ2 + b(ε)ρ + 1)
+
+%
+,
+(14)
+where b(ε) = log(n/ε2)
+βRQRK and ρ = τ 2RQ/RK.
+Proof. We first apply Lem. 2 to rescaled datasets τQ and τ −1K. From Lem. 2 it immediately follows from a rearrangement
+of the bound that
+E
+hres(τ −1K, τ −1K)
+
+op ≤ε2 exp(−βτ 2R2
+Q)
+⇒
+E∥A −bAr
+τ∥2,∞≤ε.
+Using ε2 exp(−βτ 2R2
+Q) in place of ε in Thm. 1 and Lem. E.2 we can get the claimed requirement for the runtime parameter
+in (13) for a polynomial with large enough rank q =
+ s+d
+d
+
+such that
+tr(Hτ −Ts) ≤exp(−βτ 2R2
+Q)ε2 .
+Lem. 3 states that a sufficient condition for this trace-bound is
+s ≥
+$
+eβ R2
+K
+τ 2 exp
+ 
+W0
+ 
+log(n exp(βτ 2R2
+Q + βτ −2R2
+K)/ε2)
+eβτ −2R2
+K
+!!%
+.
+(15)
+At this point we can express the argument of the product logarithm in terms of the relative scales between RQ and RK
+τ −2R2
+K = τ −2 RK
+RQ
+RQRK = RQRK
+ρ
+and
+τ 2R2
+Q = τ 2 RQ
+RK
+RQRK = ρRQRK
+which yields
+log(n exp(βτ 2R2
+Q + βτ −2R2
+K)/ε2)
+eβτ −2R2
+K
+= log(n/ε2)ρ + βRQRKρ2 + βRQRK
+eβRQRK
+.
+Invoking the identity exp(W0(z)) = z/W0(z) yields for any ρ the equivalent expression (14) for (15) as claimed.
+Remark 1. The result in Lem. G.1 describes guarantees in terms of ρ = τ 2RQ/RK. The temperature τ is a free
+parameter in our algorithm that we can tune to obtain improved performance or guarantees. Let RQ, RK be fixed, define
+ρin ≜RQ/RK, and let ρout > 0. Then we have Lem. G.1 with ρ = ρout instead of ρ = ρin by running RPNYS on
+exp(βKK⊤/τ 2) with τ 2 = ρout/ρin. The value of ρ is fixed in the theoretical analysis once we invoke the Cauchy-Schwartz
+inequality in Lem. 2 and isolate the data matrix Hτ. To summarise, the approximation bAτ and the guarantees in Lem. G.1
+have the following connection:
+find ρout →define τ ≜
+s
+ρout
+RK
+RQ
+→run RPNYS with hτ = exp
+ β
+τ 2 ⟨·, ·⟩
+
+(12)
+−−→bA(r)
+τ
+→Lem. G.1 with ρ = ρout .
+19
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Finding the right value for τ turns out to be empirically important: with no temperature adjustment and insufficient choice of
+r, the Hilbert space HK associated with the data-kernel features is poorly approximated by HS. This leads to large outliers
+in the Nyström weights h(KS, KS)−1h(KS, K) and poor recovery of the target attention matrix. When ρ is too large, on
+the other hand, the RPNYS selection algorithm converges to uniform sampling without replacement, a less accurate choice.
+We now describe tight estimates for ρ that minimise the dominating rank parameter
+ s+d
+d
+
+in Lem. G.1.
+Lemma G.2 (Optimal choice of ρ). For each b ≥0, define the optimisation objective
+lb(ρ) ≜
+1
+e(ρ2 + bρ + 1)
+ρW0
+  1
+e(ρ2 + bρ + 1)
+
+over ρ >
+√
+2. The unique minimiser of l0 is given by
+ρ0 ≜
+p
+1 + eW0(2/e2)+2 .
+(16)
+More generally, lb is uniquely minimised by a solution ρb of the ordinary differential equation
+d
+dbρb =
+ρ2
+b
+(ρ2
+b + 1) log(ρ2
+b −1) =
+ρb
+2ρb + b
+
+1 −
+2
+ρ2
+b + 1
+
+> 0
+with
+ρ0
+as in
+(16).
+(17)
+Furthermore, the minimal value of lb satisfies
+lb(ρb) = ρ2
+b −1
+eρb
+< ρb
+e .
+Proof. Our proof proceeds in five steps. First, we characterise the stationary points of log lb. Second, we prove that any
+stationary point is a unique global minimizer of lb. Fourth, we derive the closed-form minimiser of l0 (16). Fifth, we derive
+the differential equation (17) defining the minimisers of lb. Finally, we compute and bound the minimal value of lb.
+Characterising the stationary points
+We begin by characterising the stationary points of log lb. Using the identity
+exp(W0(x)) = x/W0(x), we find that log lb(ρ) = W0
+  1
+eq(b, ρ)
+
+−log(ρ) for q(b, ρ) ≜1
+e(ρ2 + bρ + 1). The derivatives
+of the component functions are, using (31),
+d
+dq W0(q) =
+W0(q)
+q(1 + W0(q))
+and
+d
+dρq(b, ρ) = 1
+e(2ρ + b)
+Using the identity q(b, ρ) −1
+e(2ρ2 + bρ) = −q(b, ρ) + 1
+e(bρ + 2) we therefore obtain the equivalent stationary point
+conditions
+d
+dρ log lb(ρ) = d
+dρW0(q(b, ρ)) −1
+ρ =
+1
+e(2ρ + b)W0(q(b, ρ))
+q(b, ρ)(W0(q(b, ρ)) + 1) −1
+ρ = 0
+⇔
+1
+e(2ρ2 + bρ) = q(b, ρ) +
+q(b, ρ)
+W0(q(b, ρ))
+⇔
+g(b, ρ) ≜
+q(b, ρ)
+W0(q(b, ρ)) −q(b, ρ) + 1
+ebρ + 2
+e = 0
+(18)
+⇔
+W0(q(b, ρ)) = e q(b, ρ)
+ρ2 −1 .
+(19)
+Furthermore, for b ≥0 and ρ > 0 we have q(b, ρ) > 0, and repeating the above calculations keeping track of the sign we
+find that
+sgn
+ d
+dρ log lb(ρ)
+
+= sgn
+
+−g(b, ρ)
+q(b, ρ)
+
+= sgn
+
+−
+1
+W0(q(b, ρ)) + ρ2 −1
+eq(b, ρ)
+
+.
+20
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Stationarity implies optimality
+Now suppose that for some b ≥0 there is a stationary point ρb ∈{ρ >
+√
+2 |
+g(b, ρ) = 0}. We will show that ρb is the unique global minimiser of lb(ρ) on (
+√
+2, ∞). For b ≥0 and all ρ >
+√
+2,
+the map ρ 7→−
+1
+W0(q(b,ρ)) +
+ρ2−1
+eq(b,ρ) is increasing because of
+∂
+∂ρq(b, ρ) = 1
+e(2ρ + b) > 0,
+∂
+∂ρ
+ ρ2 −1
+eq(b, ρ)
+
+= 2ρ(ρ2 + bρ + 1) −(ρ2 −1)(2ρ + b)
+e2q(b, ρ)2
+= bρ2 + 4ρ + b
+e2q(b, ρ)2
+> 0 ,
+and the monotonicity of the Lambert-W function. Therefore l(ρ) is increasing/decreasing for ρ ≷ρb since
+sgn
+ d
+dρ log lb(ρ)
+
+= sgn
+
+−
+1
+W0(q(b, ρ)) + ρ2 −1
+eq(b, ρ)
+
+≷sgn
+
+−
+1
+W0(q(b, ρb)) + ρ2
+b −1
+eq(b, ρb)
+
+= 0 .
+Hence, ρb must be the only stationary point and the unique global minimiser.
+Closed-form minimiser of l0
+Next, we identify the closed-form minimiser of l0. For b = 0, the condition
+q
+W0(q)−q+ 2
+e = 0
+is satisfied at
+q0 = 2
+e + eW0( 2
+e2 )+1,
+and the quadratic equation q(0, ρ0) = q0 is satisfied by ρ0 ≜√eq0 −1 ≈3.19.
+Differential equation for ρb
+The optimality condition (19) additionally implies that
+q(b, ρ) = exp(W0(q(b, ρ)))W0(q(b, ρ)) = eq(b, ρ)
+ρ2 −1 exp
+eq(b, ρ)
+ρ2 −1
+
+,
+(ρ2 −1) log((ρ2 −1)/e) = eq(b, ρ) = ρ2 + bρ + 1,
+and
+b = (ρ2 −1) log((ρ2 −1)/e) −(ρ2 + 1)
+ρ
+= (ρ2 −1) log(ρ2 −1)
+ρ
+−2ρ.
+Since ρ 7→bρ ≜(ρ2−1) log(ρ2−1)
+ρ
+−2ρ is continuously differentiable with range (−2
+√
+2, ∞) and d
+dρbρ = (ρ2+1) log(ρ2−1)
+ρ2
+>
+0 for ρ >
+√
+2, the inverse function theorem (Price, 1984, Thm. 31.1) implies that there exists a continuously differentiable
+inverse function b 7→ρb on b > −2
+√
+2 with
+d
+dbρb =
+1
+b′(ρb) =
+ρ2
+b
+(ρ2
+b + 1) log(ρ2
+b −1) =
+ρb(ρ2
+b −1)
+(ρ2
+b + 1)(b + 2ρb) =
+ρb
+2ρb + b
+
+1 −
+2
+ρ2
+b + 1
+
+.
+Furthermore, ρ0 > 0, d
+dbρb|b=0 > 0, and d
+dbρb is increasing in ρb since
+d
+dρ
+
+ρ
+2ρ + b
+
+1 −
+2
+ρ2 + 1
+
+= b(ρ4 + 4ρ2 −1) + 8ρ3
+(ρ2 + 1)2(b + 2ρ)2
+> 0 .
+Consequently, d
+dbρb > 0 for all b ≥0. This establishes the claim (17). Finally, at the point of optimality we have from the
+first order condition (18)
+lb(ρb) = 1
+ρb
+q(b, ρb)
+W0(q(b, ρb)) = 1
+ρb
+
+q(b, ρb) −1
+ebρb −2
+e
+
+= ρ2
+b −1
+eρb
+.
+A tight upper and lower bound of this differential equation can be solved in closed form:
+Corollary G.1 (Bounds on optimal ρ). For b > 0, a solution ρb of the ordinary differential equation (17) obeys the bounds
+max
+
+ρ0, 4
+5
+b
+2W0
+
+b
+2ρ0
+
+
+≤ρb ≤
+b
+2W0
+
+b
+2ρ0
+ .
+21
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Proof. Since b 7→
+d
+dbρb > 0 by Lem. G.2 we have ρb > ρ0 and therefore 2/(ρ2
+b + 1) ≤2/(ρ2
+0 + 1) for b > 0. One can
+check numerically that 2/(ρ2
+0 + 1) ≤1/5. Hence,
+4
+5
+ρb
+2ρb + b ≤d
+dbρb ≤
+ρb
+2ρb + b .
+The simplified differential equation d
+db ˜ρb =
+˜ρb
+2˜ρb+b with ˜ρ0 = ρ0 now has the closed-form solution ˜ρb = b/(2W0(b/(2ρ0))).
+H. Proof of Thm. 2: WILDCAT guarantee
+Cauchy-Schwarz and the definitions of RQ = ∥Q∥2,∞and RK = ∥K∥2,∞imply that
+min
+i∈[m],l∈[n] Ail = exp
+
+β
+min
+i∈[m],l∈[n]⟨qi, kl⟩
+
+≥exp
+
+−β
+max
+i∈[m],l∈[n]∥qi∥2∥kl∥2
+
+≥exp(−βRQRK).
+Hence, to conclude that E∥O −bOr∥max ≤3∥V∥maxε for ε ≜n−a, it suffices to show that
+E∥A −bAτ∥2,∞≤ε√n exp(−βRQRK)
+(20)
+by Lem. 1. Moreover, by Lem. G.1, the rowwise bound (20) holds whenever the RPNYS rank parameter r satisfies
+r ≥
+s + d
+d
+ log(∥H∥op exp(βτ 2R2
+Q + 2βRQRK))/(ε√n)2
++ 1
+for some
+(21)
+s ≥⌊eβRQRKlb(ρ)⌋
+with
+lb(ρ) ≜
+1
+e(ρ2 + bρ + 1)
+ρW0
+  1
+e(ρ2 + bρ + 1)
+ ,
+b ≜log
+  1
+ε2
+
+βRQRK
++ 2 ,
+and
+ρ ≜τ 2 RQ
+RK
+.
+(22)
+Thus, we will prove that our assumed constraint on r (6) implies the rank bound (21).
+We begin by identifying a relevant Taylor approximation order s that satisfies the constraint (22). For each b′ ≥0, let ρb′ be
+the optimiser of lb′ in Lem. G.2, and recall the definitions (4)
+τ ≜
+s
+RK
+RQ
+b0
+2W0(b0/(2ρ0))
+with
+b0 ≜
+log(n)
+βRQRK
++ 2
+which imply ρ =
+b0
+2W0(b0/(2ρ0)). By Cor. G.1 we have ρ0 ≤ρb0 ≤ρ. By Cor. G.1 and Lem. L.1, we also have
+ρb′ ≥4
+5
+b′
+2W0(b′/(2ρ0)) = 4
+5ρ0 exp(W0(b′/(2ρ0)))
+for all
+b′ ≥0.
+Since b′ 7→ρb′ is continuous for b′ ≥0 by Lem. G.2 and b′ 7→ρ0 exp(W0(b′/(2ρ0))) is coercive as b′ →∞by Lem. L.4,
+there exists a bτ ≥b0 such that ρbτ = ρ. Fix any such bτ.
+We now use the concavity of x 7→x/W0(x) and the derivative
+d
+dx(x/W0(x)) = (W0(x) + 1)−1 (see Lem. L.3) to upper
+bound lb(ρ) by a linear approximation in b with expansion point bτ:
+lb(ρ) ≤lbτ (ρ) +
+1
+e(b −bτ)ρ
+ρ
+ W0
+  1
+e(ρ2 + bτρ + 1)
+
++ 1
+ ≤1
+eρ +
+1
+e(b −bτ)
+W0
+  1
+e(ρ2 + bτρ + 1)
+
++ 1
+= 1
+eρ + 1
+e(b −bτ)
+ρ2 −1
+2ρ2 + bτρ .
+Above, the second inequality follows from Lem. G.2 since ρbτ = ρ, and the equality follows from the first order condition
+(19) characterising ρbτ .
+To further upper bound lb(ρ), we will consider two cases. We first recall that ρ ≥ρ0 > 1 and b0 ≤bτ and note that b0 ≤b
+since ε ≤n−1
+2 . Hence, if b < bτ, then
+1
+eρ + 1
+e(b −bτ)
+ρ2 −1
+2ρ2 + bτρ ≤1
+eρ = 1
+e
+b0
+2W0
+
+b0
+2ρ0
+ ≤1
+e
+b
+2W0
+
+b0
+2ρ0
+ .
+22
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Alternatively, if b ≥bτ, we have
+1
+eρ + 1
+e(b −bτ)
+ρ2 −1
+2ρ2 + bτρ = 1
+e
+
+
+b0
+2W0
+
+b0
+2ρ0
+ + (b −bτ)
+ρ2 −1
+2ρ2 + bτρ
+
+
+≤1
+e
+
+
+b0
+2W0
+
+b0
+2ρ0
+ + (b −b0) ρ
+b0
+
+= 1
+e
+
+
+b0
+2W0
+
+b0
+2ρ0
+ +
+b −b0
+2W0
+
+b
+2ρ0
+
+
+= 1
+e
+b
+2W0
+
+b0
+2ρ0
+.
+Hence, the following choice of s satisfies the Taylor approximation order constraint (21):
+s ≜
+βRQRK
+b
+2W0
+
+b0
+2ρ0
+
+=
+log
+  1
+ε2
+
++ 2βRQRK
+2W0
+
+log(n)
+2ρ0βRQRK + 1
+ρ0
+
+≥⌊eβRQRKlb(ρ)⌋.
+(23)
+Note, moreover, that our Taylor growth parameter σ ≥s/ log(n).
+We will now prove that our assumed constraint on r (6) implies the rank bound (21) with our particular choice of s (23). By
+Lem. F.1, we have
+s + d
+d
+
+≤
+1
+√π exp
+
+(s + d)Ent
+
+s
+s + d
+
+≤
+1
+√π n(σ+δ)Ent(
+σ
+σ+δ)
+where we recall that δ = d/ log(n). Moreover, since ∥H∥op ≤n∥H∥max ≤n exp(βτ −2R2
+K) by Cauchy-Schwarz, we
+have
+log(∥H∥op exp(βτ 2R2
+Q + 2βRQRK)/(ε√n)2) ≤log
+ 1
+ε2
+
++
+
+ρ + 1
+ρ + 2
+
+βRQRK .
+In addition, ρ−1 + 2 ≤ρ−1
+0
++ 2 ≤3, and, since ε ≤n−1
+2 , we have βRQRKρ ≤σ log(n). Therefore, the runtime inflation
+factor is bounded as
+log(∥H∥op exp(βτ 2R2
+Q + 2βRQRK)/(ε√n)2) ≤log
+ 1
+ε2
+
++ 3βRQRK + σ log(n) = log(n2a+3γ+σ),
+confirming the sufficiency of our constraint (6) on r.
+I. Proof of Cor. 2: Refined super-polynomial error decay in near-linear time
+In this section we provide general conditions on regimes in which we can provide fast attention approximation guarantees.
+We note conditions under which the binomial coefficient, which is the dominating contribution to r, is near constant:
+Lemma I.1 (Binomial coefficient growth). For s, d ∈N, we have
+ s+d
+d
+
+∈no(1) whenever either of the following two
+conditions holds:
+1.
+s
+log(n) ∈o(1)
+and
+d
+log(n) ∈no(1/s).
+2.
+d
+log(n) ∈o(1)
+and
+s
+log(n) ∈no(1/d).
+In particular, exp
+
+(s + d)Ent
+
+s
+s+d
+
+∈no(1) under either condition.
+Proof. By Lem. F.1 we have
+s + d
+d
+
+≤
+1
+√π
+
+1 + s
+d
+d
+1 + d
+s
+s
+=
+1
+√π exp
+
+(s + d)Ent
+
+s
+s + d
+
+.
+To conclude
+ s+d
+d
+
+∈no(1) it therefore suffices to establish
+−s log
+
+s
+s + d
+
+−d log
+
+d
+s + d
+
+∈o(log(n)) .
+23
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+First, consider s ∈o(log(n)). Then,
+exp
+
+−d log
+
+d
+s + d
+
+=
+
+1 + s
+d
+d
+≤exp(s) ∈no(1) .
+Hence, it suffices to have −s log
+
+s
+s+d
+
+∈o(log(n)) to prove the claim. We have
+−s log
+
+s
+s + d
+
+∈o(log(n))
+⇔
+s + d
+s
+∈exp
+o(log(n))
+s
+
+⇔
+d
+log(n) ∈
+s
+log(n)
+
+exp
+
+o(1)log(n)
+s
+
+−1
+
+⇐
+d
+log(n) ∈exp
+
+o(1)log(n)
+s
+
+.
+In the final equation it was used that s/ log(n) ∈o(1), and for any f(n) ∈ω(1) it holds that
+exp(o(f(n)))/f(n) = exp
+
+f(n)
+
+o(1) + log(1/f(n))
+f(n)
+
+= exp(o(f(n))) .
+The second case follows by a symmetric argument.
+Proof of Cor. 2: Refined super-polynomial error decay in near-linear time
+Proof. For any a(n)
+∈
+o
+
+log(1/γ(n))
+max{log(δ(n)),1}
+
+∩no(1) it holds in particular that a(n)
+∈
+o(log(1/γ(n))), since
+max{log(δ(n)), 1} ∈Ω(1) is asymptotically bounded from below. Since we further assumed that γ(n) ∈o(1), it
+holds by Lem. I.2 that
+σ(n) ≤
+a(n) + γ(n)
+c1 log
+
+1 +
+1
+2ρ0γ(n) + 1
+ρ0
+ ∈O
+
+a(n)
+log(1/γ(n))
+
+⊆o(1) .
+Let now a(n) ∈o
+
+log(1/γ(n))
+max{log(δ(n)),1}
+
+∩no(1) be fixed. Then, there exists a sequence α(n) ∈o(1) such that a(n) ≤
+α(n)
+
+log(1/γ(n))
+max{log(δ(n)),1}
+
+and we have
+δ(n) ≤exp(max{log(δ(n), 1}) ≤exp
+
+α(n)log(1/γ(n))
+a(n)
+
+≤exp
+
+α(n)
+1
+cσ(n)
+
+∈exp(o(1)/σ(n)) .
+Therefore, by Lem. I.1, n(σ(n)+δ(n))Ent(
+σ(n)
+σ(n)+δ(n)) ∈no(1). Finally, we know from a(n)+γ(n) ∈no(1) that the logarithmic
+runtime inflation term is near constant log(n2a+σ+γ) ∈no(1). Therefore, any
+r ≥1 +
+1
+√π n(σ+δ)Ent(
+σ
+σ+δ) log
+ n2a+σ+3γ
+∈no(1)
+suffices to achieve E∥O −bO∥max ≤3∥V∥maxn−a(n).
+Alternatively, assume that δ(n) ∈o(1) and γ(n) ∈Ω(1) ∩no(1/d), a(n) ∈no(1/d). In particular, a(n) + γ(n) ∈no(1/d).
+Since γ(n) ∈Ω(1), it holds by Lem. I.2 that
+σ(n) ∈O(a(n) + γ(n)) ⊆no(1/d) .
+Therefore, we conclude as before that there exists a runtime function r ∈no(1) that satisfies
+r ≥1 +
+1
+√π n(σ+δ)Ent(
+σ
+σ+δ) log(n)no(1/d) ∈no(1) .
+24
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Lemma I.2 (Asymptotic behaviour of Taylor approximation order). The order parameter of the Taylor approximation Ts
+has the following asymptotic behaviour:
+σ(n) ≜s(ε = n−a(n))
+log(n)
+=
+a(n) + γ(n)
+W0
+
+1
+2ρ0γ(n) + 1
+ρ0
+ ∈
+(
+O(a(n) log(1/γ(n))−1)
+if
+γ(n) ∈o(1)
+O(a(n) + γ(n))
+if
+γ(n) ∈Ω(1) .
+Proof. First, assume that γ(n) ∈o(1). Then, by definition of σ(n) we have
+s(ε = n−a)
+log(n)
+=
+a + γ(n)
+W0
+
+1
+2ρ0γ(n) + 1
+ρ0
+ ≤
+a + γ(n)
+c1 log
+
+1 +
+1
+2ρ0γ(n) + 1
+ρ0
+ ∈O(a(n) log(1/γ(n))−1) .
+because log
+
+1 +
+1
+2ρ0γ(n) + 1
+ρ0
+
+∈ω(1). Here, we used that W0(x) ≥c1 log(1 + x) with c1 = 0.6321 (Orabona, 2019).
+Conversely, assume that γ(n) ∈Ω(1). In this case, W0
+
+1
+2ρ0γ(n) + 1
+ρ0
+
+∈O(1) and therefore
+s(ε = n−a)
+log(n)
+∈O(a(n) + γ(n)) .
+J. Proof of Tab. 1: Practical approximation guarantees
+In this section we derive the guarantees of Tab. 1 given m = n, bounded dimension d ∈O(1), bounded entries
+βR2
+Q, βR2
+K ≤R2 ∈O(1),
+(24)
+and O(dn1+t) runtime.
+J.1. WILDCAT guarantee
+The stated result follows immediately from the more precise guarantee in Cor. J.1.
+Corollary J.1 (WILDCAT error as a function of runtime). Suppose m = n, t ∈(0, 1), d ∈O(1), and βRQRK ≤R ∈O(1).
+Define κ ≜2ρ0 + 1. Let r = nt/2 so that the runtime of WILDCAT lies in O(n1+t + dn1+t/2). Then there exists a constant
+C > 0 such that
+E∥O −bO∥max ≤C
+log(n)
+n0.14t(1+log(1+log(n)/(κR))) · ∥V∥max .
+Proof. Matching the exponents in Thm. 2, our goal is finding a function σ(n) = s/ log(n) such that
+(σ + δ)Ent
+
+σ
+σ + δ
+
+≤t/2 −λ(n)
+(25)
+with
+λ(n) = log((2a + σ + 3γ) log(n))
+log(n)
+.
+Since γ ∈o(1) we have from Lem. I.2 that σ ∈O(a/ log(1/γ)) ⊆o(a). Furthermore, since t < 1 we have for our claimed
+error rate a < 0.29 log(e + log(n)/(κR)) ∈o(log(n)). Therefore, for n large enough
+λ(n) ≤log(2a(1 + o(1)) log(n))
+log(n)
+≤log(log(n)2)
+log(n)
+∈o(1) .
+We therefore know that λ remains small relative to the other exponents in (25). We proceed with simplifying the left-hand
+side as in Lem. I.1 as
+(σ + δ)Ent
+
+σ
+σ + δ
+
+≤σ log
+σ + δ
+σ
+
++ σ .
+25
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Setting the right-hand side equal to t/2 −λ(n) we find
+σ
+δ log
+
+eσ + δ
+σ
+
+= t −λ
+2δ
+.
+With Lem. L.5 we can invert this relationship and find the following expression for the order parameter σ as a function of t:
+σ = δg
+t −λ
+2δ
+
+where g(y) =
+y
+y+W−1(−exp(−y−1)y). Next, we relate σ to the decay rate n−a. Re-arranging (5) we have
+a = W0
+
+1
+2ρ0γ + 1
+ρ0
+
+σ −γ .
+Next, we use W0(x) ≥0.6321 log(1 + x) (Orabona, 2019, Theorem C.3) to state
+W0
+
+1
+2ρ0γ + 1
+ρ0
+
+≥0.6321 log
+
+1 +
+1
+2ρ0γ + 1
+ρ0
+
+= 0.6321
+
+log
+
+1 +
+1
+(2ρ0 + 1)γ
+
++ log
+
+1 + 1
+ρ0
+
+≥0.6321
+
+log
+
+1 +
+1
+(2ρ0 + 1)γ
+
++ 1
+
+.
+We therefore obtain the following lower bound on the decay rate in n1+t time:
+a ≥0.6321
+
+log
+
+1 +
+1
+(2ρ0 + 1)γ
+
++ 1
+
+δg
+t −λ
+2δ
+
+−γ .
+Since (t −λ) log(n)/2d ∈ω(1), we have for n large enough that (t −λ) log(n)/2d ≥1. We now use the convexity of g to
+obtain the following
+δg
+t −λ
+2δ
+
+= t −λ
+2
+2δ
+t −λg
+t −λ
+2δ
+
+= t −λ
+2
+ 2δ
+t −λ −0
+
+g
+t −λ
+2δ
+
+−g(0)
+
+≥t −λ
+2
+(1 −0)(g(1) −g(0)) = t −λ
+2
+g(1) .
+With 0.6321 ∗g(1)/2 ≥0.14 we obtain the final closed form lower-bound on the decay rate
+a ≥0.6321
+
+log
+
+1 +
+1
+(2ρ0 + 1)γ
+
++ 1
+t −λ
+2
+g(1) −γ
+≥0.14
+
+1 + log
+
+1 +
+1
+(2ρ0 + 1)γ
+
+t −λ −γ .
+Finally, the decay rate simplifies to
+n−a ≤
+nγ+λ
+n
+0.14
+
+1+log
+
+1+
+1
+(2ρ0+1)γ
+
+t ≤
+exp(2R) log(n)
+n
+0.14
+
+1+log
+
+1+
+1
+(2ρ0+1)γ
+
+t .
+J.2. Thinformer guarantee
+The runtime analysis of Carrell et al. (2025, Sec. 4.1) allows for a maximum coreset of size nout = Θ(nt) in time O(dn1+t).
+Plugging this choice into the error analysis of Carrell et al. (2025, Thm. 2) yields the following constant probability bound
+on ∥O −bO∥max (up to constants):
+p
+d log(R2∥V ∥max) exp(2R2)∥V∥2,∞log(n)
+nt
+.
+26
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+J.3. BalanceKV guarantee
+The analysis of Han et al. (2025, Thm. 3.1) guarantees that BalanceKV with batch size B provides a high probability bound
+of order
+√
+d log(dn) log2(n/B) exp(2R2)∥V ∥F
+B
+(26)
+on ∥O −bO∥max in order dnB log2(n/B) time. Plugging B = nt/ log2(n) into (26) to achieve dn1+t runtime yields the
+result.
+J.4. KDEformer guarantee
+The bounded entries assumption (24) implies that, for all i, j ∈[n],
+Aij ∈[e−R2, eR2],
+1 ≤|(D−1A)ij| ≤
+eR2
+eR2 + (n −1)e−R2 =
+e2R2
+e2R2 + n −1,
+∥D−1A∥2
+2,∞≤
+e4R2n
+(e2R2 + n −1)2 ∈O
+ 1
+n
+
+,
+and
+1 ≤
+D−1A
+2
+op ≤
+D−1A
+2
+F ≤n∥D−1A∥2
+2,∞∈O(1).
+(27)
+In addition, the bounded dimension assumption implies that
+∥V∥2
+op ≤∥V∥2
+F ≤d∥V⊤∥2
+2,∞≤d∥V∥2
+op ∈O(∥V∥2
+op).
+Hence, the runtime analysis of Zandieh et al. (2023, Thm. 3.5) guarantees that KDEformer provides a high probability
+bound of order
+ε
+D−1A
+
+op∥V∥op ∈Θ(ε∥V∥op)
+(28)
+on ∥O −bO∥max in order
+d
+ n1+ξ + n log(n)(∥D−1A∥
+2
+F
+∥D−1A∥2
+op + ∥V∥2
+F
+∥V∥2
+op )
+
+ε2
+∈Θ
+dn1+ξ
+ε2
+
+time. Plugging ε = nξ/2/nt/2 into (28) to achieve order dn1+t runtime yields the result.
+J.5. HyperAttention guarantee
+The bounded entries assumption (24) implies that
+1 ≤κ ≜
+maxi∈[n]
+P
+j∈[n] Aij
+mini∈[n]
+P
+j∈[n] Aij
+≤neR2
+ne−R2 = e2R2.
+(29)
+Using (27) and (29), we find that the Hyperattention without masking analysis of Han et al. (2024, Thm. 1, Lem. 1, and
+Lem. 2) requires order
+dn
+κ7n∥D−1A∥2
+2,∞log(n)
+ε6
++
+dκ2D−1A
+2
+F /
+D−1A
+2
+op
+ε2
+
+∈Θ(dn log(n)/ε6)
+time to guarantee an order
+ε
+D−1A
+
+op∥V∥op ∈Θ(ε∥V∥op)
+(30)
+high-probability bound on ∥O −bO∥max. Plugging ε = (log n)1/6/nt/6 into (30) to achieve order dn1+t runtime yields the
+result.
+27
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+K. Proof of Prop. K.1: Recursive update of kernel inverse
+Proposition K.1 (Recursive update of kernel inverse). Let h(KS, KS) be invertible, let k ∈Rd with
+hres(k, k) ≜h(k, k) −h(k, KS)h(KS, KS)−1h(KS, k) > 0 .
+Define the vector
+g ≜
+1
+p
+hres(k, k)
+(h(KS, KS)−1h(KS, k), −1)⊤
+Then,
+
+h(KS, KS)
+h(KS, k)
+h(k, KS)
+h(k, k)
+
+is invertible and
+
+h(KS, KS)
+h(KS, k)
+h(k, KS)
+h(k, k)
+−1
+=
+h(KS, KS)−1
+0r
+0⊤
+r
+0
+
++ gg⊤
+Proof. We derive the recursion using Gaussian elimination. We start with
+ h(KS, KS)
+h(KS, k)
+1r×r
+0r
+h(k, KS)
+h(k, k)
+0⊤
+r
+1
+
+Multiplying the upper r rows with h(KS, KS)−1 from the left yields
+
+1r×r
+h(KS, KS)−1h(KS, k)
+h(KS, KS)−1
+0r
+h(k, KS)
+h(k, k)
+0⊤
+r
+1
+
+Subtracting −h(k, KS) times the first r rows from the last row produces the following matrix:
+ 1r×r
+h(KS, KS)−1h(KS, k)
+h(KS, KS)−1
+0r
+0⊤
+r
+hres(k, k)
+−h(k, KS)h(KS, KS)−1
+1
+
+Next, divide the last row by hres(k, k) and subtract h(KS, KS)−1h(KS, k) of the last row from the first block to obtain
+ 
+1r×r
+0r
+h(KS, KS)−1 + h(KS,KS)−1h(KS,k)h(k,KS)h(KS,KS)−1
+hres(k,k)
+−h(KS,KS)−1h(KS,k)
+hres(k,k)
+0⊤
+r
+1
+−h(k,KS)h(KS,KS)−1
+hres(k,k)
+1
+hres(k,k) .
+!
+The right hand side is the inverse of h(KS ∪{k}, KS ∪{k}). Furthermore, we find that indeed
+gg⊤=
+1
+hres(k, k)
+h(KS, KS)−1h(KS, k)h(k, KS)h(KS, KS)−1
+−h(KS, KS)−1h(KS, k)
+−h(k, KS)h(KS, KS)−1
+1 .
+
+L. Properties of the Lambert W Function
+A useful function for our statements is the Lambert W function, also known as the product logarithm:
+Definition L.1 (Lambert W function). The principal branch of the Lambert W function w = W0(z) is the unique solution
+w ∈(−1, ∞) to the equation w exp(w) = z for z > −1
+e.
+From the definition one immediately gets the following identity:
+Lemma L.1 (Lambert W exponential). The Lambert W function satisfies exp(W0(z)) =
+z
+W0(z) for all z̸ = 0, and
+exp(W0(0)) = 1.
+By implicit differentiation one further finds the following:
+28
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Lemma L.2 (Lambert W derivative). The Lambert W function is increasing on (−1
+e, ∞) and has the derivative
+d
+dz W0(z) =
+(
+W0(z)
+z(1+W0(z))
+z̸ = 0
+1
+z = 0
+(31)
+In addition, the ordinary differential equation d
+dtx(t) =
+x
+x+t with x(0) = x0 has the solution
+x(t) =
+t
+W0( t
+x0 ) .
+Proof. z 7→W0(z) is increasing as the inverse of the increasing function w 7→w exp(w). By the definition of the Lambert
+W function we have for all z ∈(−1
+e, ∞)
+d
+dz (W0(z) exp(W0(z))) = (1 + W0(z)) d
+dz (W0(z)) exp(W0(z)) = 1 .
+Rearranging for
+d
+dz(W0(z)) gives
+d
+dz (W0(z)) =
+1
+exp(W0(z))(1 + W0(z)) .
+We find
+d
+dz(W0(z))|z=0 = 1 by direct evaluation. Invoking exp(W0(z)) =
+z
+W0(z) for z̸ = 0 gives (31). Next, applying the
+derivative formula to x(t) yields
+d
+dtx(t) = d
+dtx0 exp
+
+W0
+ t
+x0
+
+= x0 exp
+
+W0
+ t
+x0
+
+1
+exp
+
+W0
+
+t
+x0
+
+1 + W0
+
+t
+x0
+ 1
+x0
+=
+1
+1 + W0
+
+t
+x0
+ =
+x(t)
+x(t) + t .
+Furthermore, x(0) = x0 exp(W0(0)) = x0.
+Lemma L.3 (Derivative of the Lambert W exponential). For z > 0, the function
+z
+W0(z) is concave and has derivative
+d
+dz
+
+z
+W0(z)
+
+= (W0(z) + 1)−1.
+Proof. Using (31) and
+z
+W0(z) = exp(W0(z)), we find
+d
+dz
+
+z
+W0(z)
+
+= d
+dz exp(W0(z)) =
+W0(z)
+z(W0(z) + 1) exp(W0(z)) =
+1
+W0(z) + 1 .
+In addition, z 7→(1 + W0(z))−1 is decreasing for z > 0, and consequently
+z
+W0(z) is concave.
+We use the following logarithmic lower bound on the Lambert W function, proved by Orabona (2019, Thm. C.3):
+Lemma L.4 (Lambert W lower bound (Orabona, 2019, Thm. C.3)). It holds for z ≥0 that W0(z) ≥0.6321 log(1 + z).
+For numerical simulations we want a stable estimate of the Lambert W function and we find that standard implementations
+in Python packages like SciPy may be insufficient and not parallelised. A better estimate is obtained via the iterations
+proposed by Lóczi (2022).
+Theorem L.1 (Fast Lambert W calculation (Lóczi, 2022, Thms. 2.4 and 2.9)). For z > 0, let
+β0 =
+(
+log(z) −log log(z)
+for
+z > e
+exp(log(z) −1)
+for
+z < e
+and define the iteration
+βn+1 =
+βn
+1 + βn
+(1 + log(z) −log(βn)) .
+Then
+0 < βn −W0(z) < max
+
+0.32(2n), 1
+30.633(2n)
+
+.
+29
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+We will also use the following identity and bounds concerning the secondary branch W−1 of the Lambda W function.
+Lemma L.5 (Lambda W secondary branch properties). Define
+b : R>0 →R>0,
+z 7→z log
+
+ez + 1
+z
+
+and
+g : R>0 →R>0,
+y 7→≜−
+y
+y + W−1(−exp(−y −1)y) .
+where W−1(•) is the secondary branch of the Lambert-W function with input range (−1/e, 0). Then, b ◦g(y) = y and
+g(y) ≤y.
+Proof. Let w ≜W−1(−exp(−y −1)y). First, computing the argument of the logarithm we find:
+g(y) + 1
+g(y)
+= −y/(y + w) + 1
+−y/(y + w)
+= −y + y + w
+−y
+= −w
+y
+.
+Using the definition of the Lambert-W function W−1(x) exp(W−1(x)) = x we find
+−w = −W−1(−exp(−y −1)y) = exp(−y −1)y exp(−w) .
+Therefore,
+log(−w) = log(y) −y −1 −w
+=⇒
+log
+g(y) + 1
+g(y)
+
+= log
+−w
+y
+
+= −y −1 −w .
+Consequently,
+b(g(y)) =
+−y
+y + w
+
+log
+g(y) + 1
+g(y)
+
++ 1
+
+=
+−y
+y + w(−y −1 −w + 1) = y .
+M. Supplementary Experiment Details
+All experiments were run using Python 3.12.12 on an Ubuntu 22.04.5 LTS server with a single NVIDIA A100 GPU (80 GB
+memory, CUDA 13.0, driver version 580.126.09), two 48-core AMD EPYC 7V13 processors, and 220 GB RAM.
+M.1. Supplementary details for Sec. 4.1
+The Tab. 2 experiment was run using PyTorch 2.10.0.dev20251019+cu129. We used CUDA events to time the forward pass
+through each (approximate) attention-matrix layer after initializing the GPU with 20 warm-up batches. The imple-
+mentations and settings for all methods other than WILDCAT were taken from https://github.com/microsoft/
+thinformer, and our experiment builds on this open-source repository.
+M.2. Supplementary details for Sec. 4.2
+The Tab. 3 experiment was run using PyTorch 2.10.0.dev20251019+cu129. Timings were based on the first 50 batches
+of the ImageNet 2012 validation set. We used CUDA events to time the forward pass through each (approximate)
+attention_layer after initializing the GPU with 10 warm-up batches. The implementations and settings for all methods
+other than WILDCAT were taken from https://github.com/microsoft/thinformer, and our experiment
+builds on this open-source repository.
+M.3. Supplementary details for Sec. 4.3
+The Tab. 4 experiment was run using PyTorch 2.8.0+cu128 and kvpress version 0.3.0. The implementations and settings
+for BalanceKV and Uniform were taken from https://github.com/ksheth96/BalanceKV. The implementations
+and default settings of all other methods save WILDCAT were taken from https://github.com/NVIDIA/kvpress,
+and our experiment builds on this open-source repository.
+30
+
+WILDCAT: Near-Linear Attention in Theory and Practice
+Our KV cache compression experiments focus on the memory reduction benefits of compression. When memory is the
+primary bottleneck (as is often the case on resource-constrained devices or for especially large contexts), one is typically
+willing to incur additional runtime costs for improved memory efficiency. Fortunately, we find that the COMPRESSKV
+overhead is small relative to leading alternatives. For example, to process 32k tokens with 75% compression, the prefill time
+with SnapKV vs. COMPRESSKV is 3.38s vs. 3.43s (2% overhead).
+M.4. Supplementary details for Sec. 4.4
+The Fig. 3 experiment was run using PyTorch 2.12.0+cu130. For each n, we reported the median runtime and mean
+approximation error over 100 replicates of the experiment. We repeat this experiment with varying rank and bin count
+parameters r ∈{64, 128, 256, 512} and B ∈{2, 16, 64} and display the runtime vs. accuracy curves in Fig. M.1.
+100
+101
+102
+103
+Median runtime (ms)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+Approximation error O
+O max
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+1024
+2048
+4096
+8192
+16384
+32768
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+65536
+131072
+262144
+B=2.0
+B=16.0
+B=64.0
+r=64.0
+r=128.0
+r=256.0
+r=512.0
+Figure M.1. Time-accuracy tradeoff curves for WILDCAT with varying rank and bin count parameters (r, B).
+31

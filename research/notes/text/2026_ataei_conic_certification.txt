@@ -1,0 +1,3912 @@
+Conic Certification of Transformer Attention
+Masoud Ataei1*
+1*Department of Mathematical and Computational Sciences
+University of Toronto, Canada.
+Corresponding author(s). E-mail(s): masoud.ataei@utoronto.ca;
+Abstract
+Attention is the computational core of large language models, yet the verifiers
+that bound how far an attention head’s output can move under input perturba-
+tions give no guarantee on how loose their bounds are. A weak certificate therefore
+cannot be told apart from a fragile model. We develop a conic programming
+theory of attention certification that supplies this guarantee. We prove that the
+difficulty lies not in the softmax but in the bilinear interaction of a varying query
+with the keys. This interaction makes certification NP-hard over boxes and inap-
+proximable once the attention logits can move by a constant amount. A fixed
+query or listed token substitutions, by contrast, make the exact worst case effi-
+ciently computable. An exponential cone moment relaxation then certifies a head
+with an error bounded quadratically in the perturbation radius by computable
+quantities, an order that cannot be improved. We also show that relaxations that
+treat a network one operation at a time, linear bound propagation among them,
+pay on second-order terms a sum of per-operation maxima instead of one coupled
+maximum. Computational results on GPT-2 indicate that the theory carries over
+to a trained model. Against exact worst cases with the query fixed, the certifi-
+cate attains the predicted second-order accuracy. It is tighter than linear bound
+propagation on every head, and the looseness of bound propagation tracks the
+predicted per-operation excess.
+Keywords: certified robustness, transformers, self-attention, conic programming,
+exponential cone, semidefinite relaxation, linear bound propagation, neural network
+verification, computational complexity, trustworthy artificial intelligence
+1
+arXiv:2611.00585v1  [cs.LG]  31 Oct 2026
+
+1 Introduction
+Transformers [1] have become the computational substrate of modern artificial intelli-
+gence, and how their behaviour can change under a change of their inputs has become
+a central question of trustworthy artificial intelligence. Adversarial examples [2, 3], and
+their counterparts for language models [4], show that small and deliberately chosen
+changes can redirect what a model computes. A certificate answers the question for all
+inputs at once. Given a set of admissible inputs and a quantity read linearly from the
+model, such as a logit margin, it returns a number that the quantity provably cannot
+exceed anywhere in the set. A certificate is sound when it never underestimates the
+worst case, and it is useful only to the extent that it does not overestimate it by much.
+For networks of piecewise-linear units, certification is mature. Complete methods
+solve the problem exactly by satisfiability modulo theories, mixed-integer program-
+ming or branch-and-bound [5–7]. Incomplete methods relax it by linear programming,
+bound propagation, abstract interpretation or semidefinite programming [8–13], and
+the limits of relaxing one neuron at a time are relatively well understood [14]. Atten-
+tion is different. It couples a bilinear interaction between tokens with the softmax
+normalization. The verifiers built for it propagate linear bounds or zonotopes through
+the two operations separately [15–17], with convex bounds on the softmax itself [18], or
+work at the level of the text [19, 20], and randomized smoothing [21] offers probabilis-
+tic guarantees of another kind. For sparsemax attention, mixed-integer programming
+finds the exact worst case [22], and Rezazadeh and Gholami Davoodi [23] compute
+the tightest bound on the softmax that score intervals alone allow. These verifiers are
+sound and can be fast. None of them, however, comes with a guarantee on how far its
+bound lies from the true worst case or on how that distance scales with the pertur-
+bation, and the complexity of the underlying problem has not been mapped. A loose
+certificate therefore cannot be attributed either to the method or to the model.
+This paper develops a theory of attention certification based on conic programming.
+Its object is the central primitive of a transformer, namely one attention head with
+fixed weights, input tokens varying in convex sets, and a linear functional of the head’s
+output. The construction rests on one observation. The softmax, usually regarded as
+the obstacle, has a rigid structure. The exponential cone represents the exponential
+in it exactly from below, and a secant bounds it from above with a slack known in
+closed form. The difficulty lies instead in the bilinear score between a query and a key.
+Lifting the problem into a moment matrix meets this difficulty by coupling where a
+head attends with what it reads.
+The ingredients are classical, and the novelty lies in what is proved about them.
+They are moment relaxations of nonconvex quadratic problems [24–26], the expo-
+nential cone of relative entropy programming [27], the hardness of the cut norm [28]
+and Dinkelbach’s method of fractional programming [29]. Semidefinite certificates for
+ReLU networks [12], curvature-based certificates for smooth networks [30] and Lip-
+schitz analyses of attention [31] neither relax the softmax nor establish an order of
+accuracy in the perturbation radius. What this paper contributes is an accuracy the-
+ory for the coupled problem. It proves that the moment relaxation is accurate to
+second order in the perturbation radius, with constants that do not depend explicitly
+2
+
+on the sequence length or the dimension, and that this order is attained, so it can-
+not be improved. It also identifies the computable quantity at the core of the error.
+Semidefinite relaxations of quadratic problems that are exact at a nominal instance
+can remain exact under small changes of the data [32]. Here, the admissible set grows
+from a point, and the gap of the relaxation is of exact second order. The paper also
+maps the complexity of the problem, with exact algorithms against which certificates
+are measured. Moreover, in the spirit of the convex barrier of Salman et al. [14] but
+at second order, it identifies the loss that relaxations treating one operation at a time
+cannot avoid.
+The results form three strata. The first locates the difficulty. The softmax does not
+make certification hard. Its Lipschitz and interval bounds do not grow with the context
+or the dimension, and relaxed attention patterns obey an exact identity that weights
+their slack by the values the head reads. Hardness comes from the bilinear score alone.
+With a varying query and tokens in boxes, certification is NP-hard already for two
+tokens, and inapproximable once the attention logits can move by a constant amount.
+With a fixed query, the exact worst case is the root of a separable scalar equation,
+computed in polynomial time for boxes and ellipsoids, and listed token substitutions
+are solved exactly for any query.
+The second stratum constructs the certificates. A linear program over the admis-
+sible attention patterns is solved greedily, with a first-order gap that does not depend
+explicitly on the dimension. Its solution exhibits a worst admissible attention pattern,
+and its sensitivities show how the bound responds to the values of the keys and to the
+attention bounds. A level-one exponential cone moment relaxation has a gap bounded
+by a value-weighted secant slack. This slack vanishes quadratically in the score width
+and hence in the perturbation radius. The gap of the relaxation is of exact second
+order already for a head with two keys and a fixed query, in which one key varies in
+a disc. The radius certified to a given accuracy therefore grows like the square root
+of the tolerance. Safe dual bounds with an explicit rounding allowance, and an exact
+reduction to each head’s subspace, make the certificate robust to solver inaccuracy
+and affordable on a trained model.
+The third stratum explains the looseness of bound propagation. Relaxations that
+bound one operation at a time include linear bound propagation with any choice of
+slopes. On second-order parts and remainders, they pay a sum of per-operation second-
+order maxima, whereas the exact term is one coupled maximum. The excess grows
+with the effective rank of the coupled term.
+The theory is tested on synthetic heads and on all heads of GPT-2 small [33], with
+perturbations of the normalized tokens that each head reads. Against exact worst cases
+with the query fixed, the gap of the second-order certificate grows quadratically in
+the perturbation radius, as predicted. The certificate is tighter than the linear bound
+propagation methods CROWN [9] and α-CROWN [34] on every head, typically by a
+factor of four to twenty. On the remainders of GPT-2 blocks, the looseness of CROWN
+tracks the predicted per-operation excess and exceeds it only by a small factor. The
+code and the exact worst cases are publicly available.1
+1https://github.com/chimera1001/conic-attention-cert
+3
+
+The paper is organized as follows. Section 2 sets up the problem, the quantities
+that control it and the structure of the softmax, and Section 3 maps the complexity
+of certification. Section 4 constructs the two certificates and Section 5 describes how
+they are computed. Section 6 analyses per-operation relaxations, Section 7 reports the
+computational results and Section 8 concludes. Proofs are collected in Appendix A,
+and the relaxation is written out in Appendix B.
+2 Foundations
+A certificate is a statement about every admissible input at once, and what it can
+promise depends on how precisely the problem it bounds is posed. This section fixes
+the object of the paper, one attention head read along one direction. It recalls the
+conic programs used to certify it and introduces the quantities, computed before any
+optimization, that control the accuracy of every certificate. It then establishes the
+structure of the softmax on which the certificates rest. Throughout, ∥·∥is the Euclidean
+norm of a vector and the spectral norm of a matrix, range(v) = maxk vk −mink vk,
+∆n is the probability simplex in Rn, σ is the softmax, lse(s) = log P
+l esl and (x)+ =
+max{x, 0}.
+A transformer processes a sequence of tokens x1, . . . , xn ∈Rd, the residual stream.
+In the pre-normalization architecture of GPT-2, each block adds to the stream the
+outputs of H attention heads and then of a multilayer perceptron, so that
+x′
+j = xj +
+H
+X
+h=1
+y(h)
+j
+ LN1(x1), . . . , LN1(xn)
+
+,
+x′′
+j = x′
+j + MLP
+ LN2(x′
+j)
+
+,
+(1)
+where LN denotes layer normalization [35], defined by
+LN(x) = g ⊙
+Px
+ ∥Px∥2/d + ϵLN
+1/2 + b,
+(2)
+where P = I −1
+d11⊤is the centring projection and g and b are a learned gain and bias.
+The perceptron applies the Gaussian error linear unit [36] between two affine maps.
+A head maps the normalized tokens zj = LN1(xj) to queries, keys and values through
+matrices WQ, WK ∈Rd×dk and WV ∈Rd×dv and biases bQ, bK, bV , and writes back
+through WO ∈Rdv×d. At a query position i with a causal mask, it attends to the
+positions j ≤i with scores and weights
+sj =
+(W ⊤
+Q zi + bQ)⊤(W ⊤
+Kzj + bK)
+√dk
+,
+a = σ(s),
+σj(s) =
+esj
+P
+l esl ,
+(3)
+and its output is
+yi = W ⊤
+O
+X
+j≤i
+aj
+ W ⊤
+V zj + bV
+
+.
+(4)
+In the language of mechanistic interpretability [37], the head composes a query–key
+circuit, which decides where to attend, with an output–value circuit, which decides
+4
+
+what is written. Without biases the two circuits are, respectively, a bilinear and a
+linear map of the tokens, namely
+sj = z⊤
+i Mzj,
+M = WQW ⊤
+K
+√dk
+,
+yi =
+X
+j
+ajNzj,
+N = (WV WO)⊤.
+(5)
+Biases are absorbed by appending a unit coordinate to every token, so every statement
+below is made for the bias-free form (5) and holds verbatim for affine scores and values,
+with all norms and constants computed in the extended coordinates. GPT-2 small has
+12 blocks of H = 12 heads, d = 768 and dk = dv = 64 [33].
+The certification problem concerns one head with fixed matrices M and N, a query
+position i and the keys j ∈J, |J| = n, that it attends to; in a causal transformer the
+query is itself one of the keys. Each token varies in a compact convex set, written in
+base coordinates as
+Zj =
+
+¯zj + Bju : u ∈Uj
+	
+,
+(6)
+where ¯zj is the nominal token, Bj ∈Rd×rj and Uj is a ball {∥u∥≤ρj}, a box
+{|u| ≤ωj} or the point {0} of a fixed token. A ball makes Zj an ellipsoid, and the
+radius of a box is its circumradius ρj = ∥ωj∥. For an input z = (zj)j∈J, the scores,
+the pattern and the output are, respectively,
+sj(z) = z⊤
+i Mzj,
+a(z) = σ
+ s(z)
+
+∈∆n,
+y(z) =
+X
+j∈J
+aj(z) Nzj.
+(7)
+A specification is a vector c ∈Rd, and the quantity to be certified is φ(z) = c⊤y(z). It
+is the projection of the head’s output on a probe or steering direction or, with c the
+difference of two rows of the unembedding matrix, the direct contribution of the head
+to a logit margin, with the scale of the final layer normalization frozen.
+Definition 1 (Head certification problem) The worst case of the specification over the
+admissible inputs is
+p⋆= max
+
+φ(z) : zj ∈Zj for all j ∈J
+	
+.
+(8)
+A certificate is a number r ≥p⋆computed by a procedure that is valid for every instance,
+and its gap is r −p⋆.
+Lower bounds come from the same problem with −c. Problem (8) is nonconvex for
+two reasons that the rest of the paper separates. The scores are bilinear in the tokens
+whenever the query varies, and the pattern is a nonlinear function of the scores that
+multiplies the values. Because the residual connection adds the output of each head
+linearly, the contribution of one head to the residual stream, or to a quantity read
+linearly from it, is an instance of the head certification problem (8).
+Accuracy is measured by how the gap behaves as the perturbation shrinks. When
+the sets are scaled by a radius ρ, a certificate is of first order if its gap is O(ρ) and
+of second order if it is O(ρ2). The output moves by Θ(ρ), so a first-order certificate
+overestimates the worst case by a fixed fraction of the output’s range of motion however
+5
+
+small the perturbation. A second-order certificate, by contrast, becomes exact relative
+to that range as ρ →0. Equivalently, the largest radius at which a certificate is within
+a tolerance ε of the truth grows like ε for the first and like √ε for the second. Interval
+bounds are of first order for attention, and for the linear bound propagation and
+zonotope verifiers of transformers no order of accuracy has been established.
+The certificates are values of conic programs. Given a proper cone K ⊂Rm and
+data A, b and f of compatible sizes, the primal and dual programs are, respectively,
+max
+x
+
+f ⊤x : b −Ax ∈K
+	
+,
+min
+λ
+
+b⊤λ : A⊤λ = f, λ ∈K∗	
+,
+(9)
+with dual cone K∗= {λ : λ⊤w ≥0 ∀w ∈K}. They satisfy weak duality without
+assumptions, so any dual feasible point certifies an upper bound [38]. Four cones are
+used, namely the nonnegative orthant, the second-order cone L = {(t, w) : ∥w∥≤t},
+the cone S+ of positive semidefinite matrices and the exponential cone
+Kexp = cl
+
+(x1, x2, x3) ∈R3 : x2 > 0, x1 ≥x2ex3/x2	
+,
+(10)
+which interior-point methods handle in polynomial time [27, 39]. The constraint
+(a, 1, t) ∈Kexp states a ≥et. This is why the exponential inside the softmax can be
+represented exactly in a conic relaxation. Nonconvex quadratic problems in a vector
+ξ are relaxed by lifting, in which a symmetric matrix Y replaces the products ξξ⊤in
+the moment matrix
+X =
+
+1 ¯ξ⊤
+¯ξ Y
+
+∈S+,
+(11)
+so that every quadratic expression becomes linear in X. This is the Shor relaxation [24],
+the first level of the moment hierarchy [25]. Products of valid constraints expressed
+in X tighten it, as in the reformulation–linearization technique [26]. For a quadratic
+objective over one ball the Shor relaxation is exact by the S-lemma [40], and for
+bilinear objectives over boxes it is exact up to the Grothendieck constant [28].
+The accuracy of every certificate below is governed by a few quantities computed
+from the instance before any optimization, collected in Table 1. The first step bounds
+each score over the whole admissible set by certified intervals
+slo
+j ≤sj(z) ≤shi
+j
+for all z ∈Z1 × · · · × Zn.
+(12)
+Their widths ∆j = shi
+j −slo
+j and the score width ∆= maxj ∆j measure how far the
+attention logits can swing. The midpoints smid
+j
+= (slo
+j + shi
+j )/2 define the midpoint
+pattern ˆa = σ(smid). Its dispersion and the margin are, respectively,
+θ = 1 −∥ˆa∥2,
+γ = max
+j⋆
+
+slo
+j⋆−max
+j̸=j⋆shi
+j
+
+.
+(13)
+The dispersion lies in (0, 1 −1/n] for n ≥2, small when ˆa is close to one-hot and
+largest when it is uniform. It enters none of the bounds and serves to describe how
+concentrated the attention of a head is. The margin, when positive, certifies that one
+key dominates all others on the whole set.
+6
+
+From the score intervals follow certified intervals alo
+j ≤aj ≤ahi
+j for the attention
+weights in closed form. They also give an interval [τ lo, τ hi] for the normalizer τ = lse(s)
+and intervals for the log-attention tj = sj −τ = log aj, namely
+τ lo = lse(slo),
+τ hi = lse(shi),
+tlo
+j = log alo
+j ,
+thi
+j = log ahi
+j ,
+(14)
+of widths wj = thi
+j −tlo
+j and maximal width wt = maxj wj, the secant width. Since
+log alo
+j ≥slo
+j −τ hi and log ahi
+j ≤shi
+j −τ lo, the widths satisfy
+wj ≤∆j + τ hi −τ lo ≤2∆.
+(15)
+The second-order certificate represents aj ≥etj exactly and aj ≤etj by the secant ℓj
+of the exponential on [tlo
+j , thi
+j ]. The slack of this representation is measured by the exact
+secant gap, the weighted secant slack and the slack budget, defined respectively by
+Dj =
+max
+t∈[tlo
+j ,thi
+j ]
+ ℓj(t) −et
+,
+S =
+X
+j
+Sj with Sj = ahi
+j w2
+j
+8
+,
+Dtot = 1 −
+X
+j
+alo
+j .
+(16)
+The values enter through their projection on the specification. Let hj(z) = c⊤Nz
+be the value of token j along c and gj = B⊤
+j N ⊤c its gradient in base coordinates.
+Let hmax
+j
+and hmin
+j
+be, respectively, the maximum and the minimum of hj over Zj, let
+νc,j = maxu∈Uj |g⊤
+j u|, the directional value width, which equals ρj∥gj∥for a ball, and
+let νc = maxj νc,j. The directional value radius
+radc = 1
+2
+
+max
+j
+hmax
+j
+−min
+j
+hmin
+j
+
+(17)
+is the half-range of the values along c. It is at most ∥c∥times the Chebyshev radius of
+the union of the value sets NZj, and much smaller when the values spread in directions
+orthogonal to c, as they do in trained heads. The bilinear part u⊤
+i B⊤
+i MBjuj of the
+score of key j is bounded by the score covariance
+η = max
+j∈J ∥B⊤
+i MBj∥ρiρj,
+(18)
+which vanishes for a fixed query and is of order ρ2 in general. The last quantity
+combines the slack of the softmax with the values. Let φ be any certified lower bound
+on minz φ(z), for instance minj hmin
+j
+, since the output is a convex combination of the
+values. The value-weighted secant slack is the value of a fractional knapsack, namely
+KN(χ, D, Dtot) = max
+nX
+j
+djχj : 0 ≤dj ≤Dj,
+X
+j
+dj ≤Dtot
+o
+,
+χj =
+ hmax
+j
+−φ + η radc
+
++ ,
+(19)
+7
+
+Table 1 Controlling quantities of a head certification instance, all computed in closed form or by
+small convex programs before the certificate is solved, with their orders as ρ →0 for balls of radius ρ.
+symbol
+meaning
+order
+∆
+score width, maxj(shi
+j −slo
+j )
+ρ
+wt
+secant width, maxj log(ahi
+j /alo
+j ) ≤2∆
+ρ
+θ, γ
+dispersion of the midpoint pattern, margin of the dominant key
+1
+alo
+j , ahi
+j
+attention intervals
+ahi
+j −alo
+j = O(ρ)
+S, Dj
+weighted secant slack, exact secant gap (16)
+ρ2
+radc, νc
+directional value radius and width
+1, ρ
+η
+score covariance, the bilinear part of the scores (18)
+ρ2
+KN
+value-weighted secant slack (19)
+ρ2
+obtained by filling the keys in decreasing order of χj. It measures how much attention
+mass a relaxation can misplace, weighted by how far the value of each key can exceed
+the output. It is the central quantity of the paper.
+Gaps are reported on two scales. The relative gap divides the gap by the output’s
+range of motion max φ −min φ over the admissible set, in practice by a certified or
+attained lower bound on it. It compares the certificate with what the perturbation can
+do. The range-normalized gap divides by the nominal spread maxj hj(¯zj)−minj hj(¯zj)
+of the values along c and compares the certificate with the scale of the head’s output.
+The softmax is often regarded as what makes attention hard to certify. It has, on
+the contrary, a rigid structure. Its constants do not depend on the number of keys
+or the dimension, its interval bounds are explicit, and the patterns produced by an
+exponential cone relaxation obey an exact identity. Adding a constant to all scores
+leaves the softmax unchanged, so the natural measure of a change of scores is its range.
+Lemma 1 (Lipschitz bound) For all s, s′ ∈Rn,
+∥σ(s) −σ(s′)∥1 ≤1
+2 range(s −s′) ≤∥s −s′∥∞,
+(20)
+and the constant 1
+2 cannot be lowered.
+The proof (Appendix A) rests on one fact. The Jacobian of the softmax maps a
+change u of the scores to a vector whose ℓ1 norm is the mean absolute deviation of u
+under the pattern, and this deviation is at most half the range of u. The total variation
+distance between two patterns is thus at most a quarter of the largest change in the
+difference of two logits. The bound implies the ℓ1 case of the bound of Nair [41], since
+range(v) ≤∥v∥1, and its range form is the one that certified score intervals control
+directly. These intervals determine the attention intervals.
+Lemma 2 (Attention intervals) Let the scores lie in B = Q
+j[slo
+j , shi
+j ], with maximal width
+∆and midpoint pattern ˆa. Then, the following hold.
+(i) For every j, σj(B) = [alo
+j , ahi
+j ] with
+alo
+j =
+
+1 +
+X
+l̸=j
+eshi
+l −slo
+j
+−1
+,
+ahi
+j =
+
+1 +
+X
+l̸=j
+eslo
+l −shi
+j
+−1
+.
+(21)
+8
+
+(ii) For every j, and for the sums over the keys,
+e−∆ˆaj ≤alo
+j ≤ahi
+j ≤e∆ˆaj,
+X
+j
+ahi
+j ≤e∆,
+W :=
+X
+j
+ ahi
+j −alo
+j
+
+≤2 sinh ∆.
+(22)
+(iii) If a key j⋆has margin γ > 0, then for every s ∈B,
+∥σ(s) −ej⋆∥1 ≤
+2(n −1)e−γ
+1 + (n −1)e−γ .
+(23)
+No key can gain or lose more than a factor e∆of its midpoint attention, so the
+total uncertainty of the pattern is of order ∆. With a margin, the pattern is within
+an amount exponentially small in γ of one-hot. The slack of the secant representation
+of the exponential is known exactly.
+Lemma 3 (Exact secant gap) Let ℓbe the secant of the exponential on an interval [tlo, thi]
+of width w > 0, and put
+y = ew −1
+w
+−1,
+D = etlo (1 + y) log(1 + y) −y
+
+.
+(24)
+Then, max[tlo,thi](ℓ(t) −et) = D, with
+D ≤min
+n
+w2
+8 ethi
+, ethi
+−etloo
+,
+(25)
+and, as w →0,
+D = w2
+8 etlo 1 + O(w)
+
+.
+(26)
+The classical interpolation bound w2
+8 ethi is accurate for narrow intervals, but for
+wide ones the exact gap saturates at ethi −etlo. Since ethi
+j
+= ahi
+j , the lemma gives
+Dj ≤ahi
+j w2
+j/8, so P
+j Dj ≤S. The weighted slack S is the transparent quantity, of
+order ∆2, and Dj the sharp one.
+The structural fact on which the second-order certificate rests concerns relaxed
+patterns. A convex relaxation cannot enforce aj = etj; it enforces only the sandwich
+etj ≤aj ≤ℓj(tj) together with P
+j aj = 1. How such a relaxed pattern can differ
+from a genuine softmax pattern in its effect on the objective is described by an exact
+identity.
+Proposition 4 (Value-weighted sandwich identity) Let aj ≥etj for all j, P
+j aj = 1,
+σ = σ(t) and dj = aj −etj. Then, for every h ∈Rn,
+X
+j
+ aj −σj
+
+hj =
+X
+j
+dj
+ hj −¯hσ
+
+,
+(27)
+9
+
+where ¯hσ = P
+l σlhl is the average of h under σ, and P
+j dj = 1 −P
+j etj. If moreover
+tj ∈[tlo
+j , thi
+j ] and aj ≤ℓj(tj) for all j, then
+X
+j
+ aj −σj
+
+hj ≤KN
+  h −¯hσ
+
++ , D, Dtot
+
+.
+(28)
+The relaxation can inflate the attention of key j above the value that the expo-
+nential dictates by at most Dj, and the normalization removes the inflated mass from
+all keys in proportion to the genuine pattern σ. The net effect on the objective is
+the inflation of each key times the excess of its value over the average ¯hσ. Only keys
+whose values lie above that average can therefore increase the objective, however much
+slack they carry. The knapsack bound (28) needs no smallness condition and saturates
+automatically, since Dj ≤ethi
+j −etlo
+j and Dtot ≤1. A key whose value lies below ¯hσ
+contributes nothing to it. This is why a measure of slack that ignores the values, such
+as S alone, cannot predict the accuracy of the certificate on trained heads, where most
+of the slack sits on keys with small attention and low values.
+3 Complexity
+The softmax by itself is not a source of difficulty. Its Lipschitz and interval bounds do
+not depend on the number of keys, and with scores in a box its worst case is found
+by sorting. This section locates the difficulty of computing the worst case p⋆of the
+head certification problem (8). The problem is NP-hard as soon as the query and a
+key vary jointly in boxes, already for two tokens. It cannot be approximated within a
+constant fraction of the output range when the attention logits can move by a constant
+amount. With a fixed query it reduces to a scalar root-finding problem, solved exactly
+in polynomial time for boxes, zonotopes, convex hulls of listed points and ellipsoids.
+Listed token substitutions are solved exactly for any query. Together, these results
+determine which guarantees a polynomial-time certificate can and cannot offer.
+The bilinear score alone carries the hardness. The construction uses fixed values,
+no multilayer perceptron and only two tokens, one of which is the query.
+Theorem 5 (NP-hardness with two tokens) For one head with two tokens varying in boxes,
+one of them the query, and values that do not depend on the tokens, deciding whether p⋆≥β
+is NP-hard.
+The reduction encodes the infinity-to-one norm of a matrix Q, namely
+∥Q∥∞→1 = max
+
+u⊤Qu′ : u ∈{±1}d1, u′ ∈{±1}d2	
+,
+into the score between the two tokens, so that the output is a strictly increasing
+function of u⊤Qu′. For a matrix built from the edges of a graph, this norm equals four
+times the maximum cut of the graph [28], so deciding a threshold for it is NP-hard.
+The full construction is given in Appendix A. When the scores themselves, instead of
+the tokens, range over a box, the problem is easy.
+10
+
+Remark 1 (Scores in a box) For fixed values v and scores in a box, the maximum of v⊤σ(s)
+is attained at one of the n + 1 vertices obtained by sorting v and raising the scores of a top
+segment, as also observed by Rezazadeh and Gholami Davoodi [23]. At a maximizer, every
+key whose value exceeds the maximum has its score at the upper end, and every key whose
+value falls below it has its score at the lower end. This holds because the derivative of the
+objective in the score of key j is σj(s) times the difference between vj and the objective,
+and the scores of keys whose value equals the maximum do not affect it. The maximum is
+computed in O(n log n) time.
+The hardness is therefore created by the map from tokens to scores, not by the soft-
+max. Since the infinity-to-one norm is also hard to approximate, the reduction transfers
+inapproximability. The error is measured relative to the range max φ −min φ of the
+output over the admissible set. In the reduction, the score between the two tokens is
+divided by an estimate of ∥Q∥∞→1 that the semidefinite relaxation of Grothendieck’s
+inequality computes in polynomial time to within a factor 1.785 (Appendix A). The
+score then ranges over an interval of length between 2/1.785 > 1.12 and 2, so the
+attention logits move by a constant amount, neither small nor large.
+Theorem 6 (Inapproximability at constant score width) Consider heads with two tokens
+varying in boxes, one of them the query, and values that do not depend on the tokens. Unless
+P = NP, no polynomial-time algorithm returns, for every such head whose score between the
+two tokens ranges over an interval of length in [1.12, 2], a number r with
+p⋆≤r ≤p⋆+
+1
+200
+ max φ −min φ
+
+.
+(29)
+The theorem concerns every polynomial-time method, not a particular relaxation.
+Second-order guarantees become vacuous when the score width is of order one, and
+over boxes no efficient method can extend them to that regime. When the query
+varies and the logits can swing by a constant while several keys compete, certificates
+are necessarily loose on some instances. The constant 1/200, which is not optimized,
+is small enough that an algorithm meeting it would approximate the maximum cut
+beyond H˚astad’s threshold of 16/17 [42], as the proof in Appendix A shows.
+Remark 2 Under the Unique Games Conjecture, ∥Q∥∞→1 cannot be approximated in poly-
+nomial time within any factor below the Grothendieck constant KG ∈(1.676, 1.783) [43–46].
+Even the largest score that two tokens can produce therefore cannot be estimated better than
+by the semidefinite relaxation of Grothendieck’s inequality.
+The two reductions rely on boxes, whose vertices encode the cuts of a graph. For
+two tokens in centred balls with fixed values, as in the reductions, the largest score
+is the spectral norm ∥Q∥scaled by the two radii, so the worst case is computed in
+polynomial time. The complexity of certification over balls with more keys or with
+varying values is not settled here.
+Both hardness results need the query to vary together with a key. When the query
+token is fixed, as it is for a head whose reading position is not perturbed, every score
+11
+
+depends on one token only, and the problem becomes separable. For each varying key
+u, the pair formed by its score and its value along the specification ranges over the
+planar set
+Cu =
+
+(su(z), hu(z)) : z ∈Zu
+	
+⊂R2,
+(30)
+while for a fixed key k the pair (sk, hk) is a constant. Let R = maxj hmax
+j
+−minj hmin
+j
+.
+Theorem 7 (Exact worst case with a fixed query) Let the query be fixed, and let the keys
+u ∈Kv vary independently in compact sets Zu while the keys k ∈Kf, which include the query
+position, are fixed. Then, the following hold.
+(i) The function
+H(λ) =
+X
+k∈Kf
+esk hk −λ
+
++
+X
+u∈Kv
+µu(λ),
+µu(λ) =
+max
+(s,h)∈Cu
+es(h −λ),
+(31)
+is convex and strictly decreasing from +∞to −∞, its unique root is p⋆, and tokens
+attaining the maxima µu(p⋆) attain the worst case.
+(ii) If each Zu is a box or zonotope with ru generators, or the convex hull of mu points, then
+Cu is a polygon with Vu ≤2ru or Vu ≤mu vertices, respectively. It is constructed from
+the projected generators or points in O(ru log ru) or O(mu log mu) operations, respec-
+tively. After this construction each evaluation of H costs O(|Kf| + P
+u Vu) operations,
+and p⋆is computed to accuracy ε with O(log(R/ε)) evaluations.
+(iii) If each Zu is an ellipsoid, then Cu is a filled ellipse, possibly degenerate. The maximum
+µu(λ) is then the largest value of es(h −λ) at no more than five points of the boundary
+of Cu, given by the real roots of a polynomial of degree at most four and one further
+point. Each evaluation of H then costs O(|Kf| + |Kv|) operations, and p⋆is computed
+to accuracy ε with O(log(R/ε)) evaluations.
+This is Dinkelbach’s parametric approach to fractional programming [29] made
+exact by separability. The output of the head is a ratio of two sums, and asking
+whether it can exceed λ is asking whether a sum of independent terms can be made
+nonnegative, which decouples over the keys. The theorem gives the exact worst case
+together with an input that attains it, so it serves at once as an exact certificate and
+as an exact attack. Dinkelbach’s iteration, Newton’s method on H started from the
+output of any input, produces outputs that increase monotonically and superlinearly
+to p⋆[47]. Values of λ with H(λ) < 0 certify upper bounds. In the polygonal case
+µu(λ) is attained at a vertex of Cu or at a stationary point, in closed form, of the
+concave function s + log(h −λ) on an edge. For an ellipse the stationary points on the
+boundary are the roots of a polynomial of degree at most four. The cost is therefore
+linear in the number of keys up to logarithmic factors. On GPT-2, where each head
+reads its tokens through a subspace of dimension 2dk + dv = 192, in which the token
+sets are ellipsoids, the theorem provides exact worst cases against which the convex
+certificates are measured at every layer. Discreteness is not a source of hardness either.
+Remark 3 (Listed substitutions) Let each token be restricted to an explicit list of mj candi-
+dates, such as the synonyms of a word. The worst case is the maximum, over the mi candidates
+of the query, of fixed query problems with finite key sets. Each of them is solved as the root
+12
+
+Table 2 Complexity of certifying one attention head. “Exact” means that the worst case is
+computed to any prescribed accuracy with certified bounds.
+setting
+status
+result
+scores in a box, values fixed
+exact, O(n log n)
+Remark 1
+fixed query, boxes, zonotopes, point hulls
+exact, polynomial
+Thm. 7(ii)
+fixed query, ellipsoids
+exact, polynomial
+Thm. 7(iii)
+listed candidates, any query
+exact, polynomial
+Remark 3
+varying query, two tokens in boxes
+NP-hard
+Thm. 5
+same, score range in [1.12, 2]
+inapproximable within
+1
+200 of the range
+Thm. 6
+of the separable equation of Theorem 7(i), with µu a maximum of mu affine functions of
+λ. Once the mi
+P
+u mu candidate scores have been formed, p⋆is computed to accuracy ε
+in O(mi
+P
+u mu log(R/ε)) operations, although there are Q
+j mj admissible inputs. The NP-
+hardness of Theorem 5 thus comes from the bilinear coupling of a varying query with a key
+over sets described implicitly, such as boxes, and not from discreteness.
+Table 2 summarizes the map. Convex certificates occupy the remaining territory,
+a varying query over convex sets. They are polynomial in every case, and they can
+be exact up to second order when the softmax slack weighted by the values is small.
+The inapproximability of Theorem 6 shows that, over boxes, nothing efficient can be
+uniformly better when this slack is not small.
+4 Certificates
+This section constructs two certificates. The first replaces the dependence of the atten-
+tion pattern on the tokens by the set of patterns that the score intervals allow, and
+it lets the values move independently within their sets. It is a linear program solved
+greedily, with a first-order gap whose constant does not depend explicitly on the
+sequence length or the dimension. Its only source of error is that it decouples where
+a head attends from what it reads. The second removes this decoupling by lifting. It
+is a level-one moment relaxation in which the softmax is represented by exponential
+cones and secants, and its gap is bounded by the value-weighted secant slack and is
+therefore of second order.
+The pattern of attention is controlled by a certified pair (ˆa, ϵ), a reference pattern
+and a radius with ∥σ(s(z)) −ˆa∥1 ≤ϵ for every admissible input. The width pair takes
+the midpoint pattern ˆa = σ(smid) and ϵ = ∆/2, which is certified by the Lipschitz
+bound of Lemma 1 because each score lies within ∆/2 of its midpoint. The margin
+pair, available when γ > 0, takes the one-hot pattern of the dominant key and the
+radius of the margin bound (23).
+Definition 2 (Pattern polytope certificate) For a certified pair (ˆa, ϵ), the pattern polytope is
+A =
+n
+a ∈∆n : alo ≤a ≤ahi, ∥a −ˆa∥1 ≤ϵ
+o
+,
+(32)
+13
+
+and the pattern polytope certificate is
+rpp = max
+a∈A
+X
+j∈J
+aj hmax
+j
+.
+(33)
+The certificate is valid. For every admissible input z, the pattern a(z) lies in A and
+φ(z) =
+X
+j
+aj(z) hj(zj) ≤
+X
+j
+aj(z) hmax
+j
+.
+It is also the value of the convex relaxation of the head certification problem (8) in
+which each product ajzj becomes a variable constrained to the scaled set ajZj. It is
+computed by a two-phase transfer of attention mass. Let b be the projection of ˆa onto
+the box [alo, ahi] and ϵ′ = ϵ −∥b −ˆa∥1 the remaining budget. The first phase restores
+P
+j aj = 1. It adds the missing mass to the keys with the largest hmax
+j
+, or removes
+the excess from those with the smallest, each within its interval, at a cost of one unit
+of budget per unit of mass. The second phase transfers mass from the keys with the
+smallest hmax
+j
+to those with the largest, within the same intervals and at a cost of two
+units of budget per unit of mass. It stops when the budget is exhausted or no transfer
+increases the objective.
+Proposition 8 (Greedy solution) The two-phase transfer solves the linear program (33)
+exactly, so rpp is computed in O(n log n) time from the support values hmax
+j
+.
+The proof (Appendix A) writes the transfer as two fractional knapsacks, one filling
+the keys with the largest support values and one emptying those with the smallest. The
+support values are in closed form for balls, ellipsoids and boxes. For the width pair the
+first phase is void, because ˆa lies in the box and on the simplex. The algorithm then
+transfers a mass of at most ϵ/2 from the keys with the lowest support values to those
+with the highest. The greedy algorithm makes the first-order certificate applicable to
+arbitrarily long contexts. Once the score intervals and the support values are known,
+it solves the linear program for 106 keys in 1.4 seconds. The accuracy of the certificate
+is controlled by a gap bound of first order.
+Theorem 9 (Gap of the first-order certificate) For every certified pair,
+0 ≤rpp −p⋆≤2 ϵ radc,
+(34)
+which for the width pair reads rpp −p⋆≤∆radc. If a key has margin γ > 0, the certificate
+with the width pair also satisfies
+rpp −p⋆≤
+4(n −1)e−γ
+1 + (n −1)e−γ radc .
+(35)
+The gap bound (34) is independent of the sequence length, the token dimension and
+the head dimension, which enter only through the score width and the directional value
+radius. It is of first order, because ∆is proportional to the perturbation radius. And
+14
+
+it is directional, since it involves the spread radc of the values along the specification
+rather than their spread in norm. On the trained heads of GPT-2, the latter is larger
+by a median factor 2.4. In the margin regime the gap is exponentially small in the
+margin, so heads that attend decisively to one key are certified essentially exactly. The
+margin gap bound (35) holds for the width pair, without the cut of the margin pair,
+because the attention intervals imply that cut. The order of the theorem cannot be
+improved.
+Proposition 10 (Sharpness) For every λ ∈(0, 1
+2] and ρ ≤1
+2 there is a two-key instance with
+a fixed query and one token varying on a segment of half-length ρ, with score width ∆= 2λρ
+and directional value radius radc = 1
+2(1 + 2ρ), on which
+rpp −p⋆= (1 + 2ρ) tanh
+λρ
+2
+
+= 1
+2 ∆radc
+ 1 + O(λ2ρ2)
+
+.
+(36)
+The first-order gap is thus of exact order ρ while the values have a spread of order
+one, and the first-order gap bound of Theorem 9 is sharp up to a factor two. In the
+instance, which is written out in Appendix A, one key moves along a segment that
+raises its score while it lowers its value. The worst case pairs the most favourable
+value of the key with the attention that this value actually induces, which is the least
+attention. The pattern polytope instead pairs the most favourable value with the most
+favourable attention, a combination that no input realizes.
+No bound computed from the score intervals and the ranges of the values along c
+alone can do better on this instance. If the key varies instead in the box [−ρ, ρ]2, with
+its score read from one coordinate and its value from the other, the score interval and
+the range of the value stay the same. The worst case then puts the score at its upper
+end and the value at its maximum, and it equals rpp. A bound that uses only this
+information and is valid for every instance must hold for both, so on the segment its
+gap is at least that of rpp. This applies in particular to the maximum of Remark 1
+over a box of scores with each value at its largest, which Rezazadeh and Gholami
+Davoodi show to be the tightest bound that score intervals allow for fixed values [23].
+A certificate of higher order must therefore couple the scores with the values.
+The greedy solution also explains the certificate. Its pattern a⋆is a worst admissible
+attention pattern, and the sensitivities of the linear program (33) to its data show
+which keys and which quantities the bound depends on. Call the last key to receive
+mass in the transfer the last receiver j+, and the last key to give mass the last donor
+j−.
+Proposition 11 (Sensitivity of the certificate) For the width pair, suppose that the greedy
+solution a⋆is the unique optimal solution of the linear program (33), that it exhausts the
+budget, and that j+ and j−lie strictly inside their attention intervals. As a function of the
+data hmax, ϵ and ahi of the linear program, rpp then has the following derivatives.
+(i) For every key j, ∂rpp/∂hmax
+j
+= a⋆
+j.
+(ii) With respect to the radius of the pair, ∂rpp/∂ϵ = 1
+2
+ hmax
+j+
+−hmax
+j−
+
+.
+(iii) For every receiver j at its upper bound, ∂rpp/∂ahi
+j = hmax
+j
+−hmax
+j+ .
+15
+
+The certificate thus reads as a worst admissible pattern, the value that each key
+contributes along the specification, the marginal value of the stability of the pattern,
+and the keys whose attention bounds are binding.
+To couple where a head attends with what it reads, a relaxation must carry the
+products of attention weights with token perturbations as variables and relate them
+to the perturbations themselves. Collect the base coordinates of all tokens and the
+attention weights in one vector, ξ = (u1, . . . , un, a1, . . . , an), where ui is the base
+coordinate of the query. Let X be the moment matrix (11) of ξ, which collects its
+first and second moments, with first moments ¯uk, ¯aj and blocks Y [·, ·]. In the moment
+matrix, the score of key j and the output along the specification are, respectively, the
+linear functions
+¯sj(X) = ¯z⊤
+i M ¯zj + ¯z⊤
+j M ⊤Bi¯ui + ¯z⊤
+i MBj ¯uj +
+
+B⊤
+i MBj, Y [ui, uj]
+
+(37)
+and
+Φ(X) =
+X
+j∈J
+
+¯aj hj(¯zj) + g⊤
+j Y [aj, uj]
+
+,
+(38)
+in which Y [aj, uj] stands for the product of the attention weight of key j with its
+perturbation.
+Definition 3 (Level-one exponential cone relaxation) For balls and ellipsoids in base
+coordinates, the relaxation Rexp
+1
+is the conic program
+rexp = max
+X, τ, t
+Φ(X)
+s.t.
+∥¯uk∥≤ρk,
+tr Y [uk, uk] ≤ρ2
+k,
+(R1)
+slo
+j ≤¯sj(X) ≤shi
+j ,
+tj = ¯sj(X) −τ,
+tlo
+j ≤tj ≤thi
+j ,
+τlo ≤τ ≤τhi, (R2)
+(¯aj, 1, tj) ∈Kexp,
+¯aj ≤ℓj(tj),
+alo
+j ≤¯aj ≤ahi
+j ,
+P
+j∈J ¯aj = 1,
+(R3)
+Y [aj, aj] ≤(alo
+j + ahi
+j )¯aj −alo
+j ahi
+j ,
+(R4)
+∥Y [aj, uj]∥≤ρj¯aj,
+∥¯uj −Y [aj, uj]∥≤ρj(1 −¯aj),
+P
+j∈J Y [aj, uk] = ¯uk,
+P
+j∈J Y [aj, al] = ¯al,
+Y [aj, al] ≥0,
+(R5)
+∥¯a −ˆa∥1 ≤ϵ,
+(R6)
+X ∈S+,
+X00 = 1,
+(R7)
+where k, j and l range over J, and (ˆa, ϵ) is a certified pair.
+The seven groups of constraints have the following roles. The lifted sets (R1) keep
+the first moments in the balls and bound the second moments by the trace that
+the rank-one moment matrix of an input attains. The scores and log-attention (R2)
+keep the lifted scores in their certified intervals and define the log-attention through
+the normalizer τ. The softmax sandwich (R3) imposes ¯aj ≥etj exactly through the
+exponential cone, bounds ¯aj from above by the secant ℓj, and keeps the weights in
+their intervals and on the simplex. The interval diagonal (R4) is the product of the
+two interval constraints of a weight, (aj −alo
+j )(ahi
+j −aj) ≥0. It bounds the variance of
+16
+
+the lifted weight, which second-order accuracy requires. In computations, replacing it
+by the weaker Y [aj, aj] ≤¯aj leaves gaps of first order. The products with the sets (R5)
+are products of the simplex and of the set constraints with each other. They do not
+enter the accuracy bound, but they tighten the relaxation and imply rexp ≤rpp for
+the same certified pair. They bound the product of each weight with its perturbation
+by the weight times the radius, so the lifted objective never exceeds the objective
+of the pattern polytope at the first moments ¯a (Appendix A). The pattern cut (R6)
+restricts the lifted pattern in the same way as the pattern polytope (32). The moment
+conditions (R7) require X to be positive semidefinite with a unit constant entry, as
+the moment matrix of every input is. The moment matrix of an input also has rank
+one, which is not imposed because it is not a convex constraint.
+The relaxation is valid, because for every admissible input the rank-one moment
+matrix of (u, a(z)), together with τ = lse(s(z)) and tj = log aj(z), satisfies all
+constraints. Boxes are treated analogously (Appendix B). The relaxation has one pos-
+itive semidefinite cone of side 1 + P
+k rk + n, n exponential cones and a number of
+second-order cones linear in n. The main result of the paper bounds its gap by the
+value-weighted secant slack, plus two terms that account for the second moments.
+Theorem 12 (Second-order accuracy) For every instance with ball, ellipsoid or box token
+sets,
+0 ≤rexp −p⋆≤KN(χ, D, Dtot) + η radc +1
+2
+X
+j∈J
+ ahi
+j −alo
+j
+
+νc,j,
+(39)
+where, for boxes, η is computed from the circumradii.
+The three terms correspond to the three ways in which a moment matrix can differ
+from the moment matrix of an input. The proof (Appendix A) splits the objective
+of a feasible moment matrix at its first moments, which form an admissible input,
+and bounds each of the three deviations in turn. The first is the slack of the softmax
+sandwich, weighted as in the value-weighted sandwich identity of Proposition 4. The
+relaxation can inflate the attention of key j by at most Dj, and this helps only if
+the value of key j can exceed the output. The second is the covariance between the
+query and key perturbations. It shifts the lifted scores by at most η and hence, by
+the Lipschitz bound of Lemma 1, the pattern by at most η in ℓ1 norm. The third is
+the covariance between an attention weight and the perturbation of its own token,
+which the interval diagonal bounds by the product of the attention uncertainty and
+the directional value width. Every term is computable before the relaxation is solved,
+so the bound can decide whether the semidefinite program is worth solving and where
+to branch.
+The value weighting is what makes the bound informative on trained heads. Bound-
+ing the total variation of the relaxed pattern instead of its value-weighted effect leads
+to the same structure, with the first term replaced by 2 radc times a measure of the
+total slack such as 2S/(1−S). That measure blows up as S →1 and charges every key
+at the full range of the values. With φ ≥minl hmin
+l
+, which may be assumed because
+rexp does not depend on φ, the first term of the second-order bound (39) is at most
+(2 + η) radc min{S, Dtot}. This bound vanishes quadratically in the score width, and
+17
+
+the knapsack term itself can be far smaller, because keys whose values cannot exceed
+φ −η radc carry no weight. To state the orders explicitly, scale the radii as ρk = ρ ˆρk
+with ˆρk ≤1 and ∥Bk∥≤1. Let R0 = maxk ∥¯zk∥, βc = ∥N ⊤c∥and r0,c the half-range of
+the nominal values hj(¯zj), let ρ1 ≤1 be the largest radius with 2∥M∥(2R0ρ1+ρ2
+1) ≤1,
+and define
+Kh = (r0,c + βc)
+ 5e ∥M∥2(2R0 + 1)2 + ∥M∥
+
++ 2.4 βc ∥M∥(2R0 + 1),
+K′
+h = 2∥M∥(2R0 + 1)(r0,c + βc).
+(40)
+For a certificate r(ρ) and a tolerance ε > 0, the tightness radius ¯ρ(ε) is the largest ¯ρ
+such that r(ρ) −p⋆(ρ) ≤ε for all ρ ≤¯ρ.
+Corollary 13 (Orders of accuracy) For every instance with ball, ellipsoid or box token sets,
+with η computed from the circumradii for boxes, the following hold.
+(i) The gap of the second-order certificate satisfies
+rexp −p⋆≤radc
+
+(2 + η) min{S, Dtot} + η
+
++ 1
+2νcW
+≤radc
+
+(2 + η) ∆2
+2 e∆+ η
+
++ νc sinh ∆.
+(41)
+(ii) If the radii are ρk = ρ ˆρk with ˆρk ≤1 and ∥Bk∥≤1, then rexp −p⋆≤Khρ2 and
+rpp −p⋆≤K′
+hρ for ρ ≤ρ1, with the constants Kh and K′
+h defined in (40), so the
+tightness radii satisfy
+¯ρexp(ε) ≥min
+n
+ρ1,
+p
+ε/Kh
+o
+,
+¯ρpp(ε) ≥min
+n
+ρ1, ε/K′
+h
+o
+,
+(42)
+and on the two-key instances of Proposition 10 the first-order tightness radius is O(ε).
+Second-order certification thus halves the exponent of the tightness radius in the
+tolerance, so halving the tolerance shrinks the certifiable radius by a factor
+√
+2 instead
+of 2. The constants follow from the order bound (41) once the score intervals are
+bounded by the Cauchy–Schwarz inequality (Appendix A). They depend on the head
+only through ∥M∥, ∥N ⊤c∥, the largest nominal token norm and the nominal spread
+of the values along c. The length of the context and the dimension of the tokens
+therefore enter only through these norms. For layer-normalized tokens, for instance,
+the largest nominal norm grows like the square root of the dimension times the gain
+of the normalization. The accuracy also depends on the temperature of the head,
+through ∥M∥, and on its gain along the specification. As a function of the weights,
+Kh is locally Lipschitz and differentiable almost everywhere, which makes it a natural
+regularizer for training heads that are certifiable at a prescribed radius. The tightness
+radius measures the accuracy of the certificate, not the sensitivity of the model. The
+largest radius at which the certified worst case stays within ε of the nominal output
+is of first order for every certificate, because the output itself moves by Θ(ρ).
+The order two of these bounds cannot be improved. The sharpness instance of
+Proposition 10 does not show this. Its worst case puts the score at an end of its interval,
+where the secant slack vanishes, and solving Rexp
+1
+on it returns p⋆to solver precision.
+Letting the key move in a disc separates the second-order certificate from the truth
+at second order.
+18
+
+Proposition 14 (The second order is attained) For every λ > 0 there is a two-key instance
+with a fixed query and one token varying in a disc of radius ρ, with score width ∆= 2λρ, on
+which
+lim inf
+ρ→0
+rexp −p⋆
+ρ2
+≥
+λ2
+32 + 2λ2 .
+(43)
+On this instance, with φ from the first-order certificate for −c, the value-weighted secant slack
+equals
+1
+32λ2ρ2 1 + o(1)
+
+.
+The score of the key moves along one axis of the disc and its value along the other.
+The proof (Appendix A) takes a worst-case input and raises the attention of the key,
+whose value exceeds the output, by the slack that the secant leaves at its score. The
+moment matrix of this input, with the raised attention in place of the softmax, is
+feasible for Rexp
+1
+. The first term of the second-order bound (39) is thus attained up
+to the factor 1 + λ2/16. The third term, 1
+2(ahi
+1 −alo
+1 )νc,1 ≈1
+2λρ2, bounds a covariance
+between the weight and the perturbation of the key that this rank-one moment matrix
+does not have. The tightness radius of the second-order certificate is of exact order √ε
+on this instance. Solving Rexp
+1
+with λ = 1
+2, with Clarabel [48] through CVXPY [49] at
+a tolerance of 10−9, gives (rexp −p⋆)/ρ2 between 0.0080 and 0.0122 for ρ from 0.0125
+to 0.2, against the limit 1/130 ≈0.0077 of the lower bound (43).
+The attained second order of Proposition 14 does not contradict the local stabil-
+ity of semidefinite relaxations. Cifuentes, Agarwal, Parrilo and Thomas [32] consider
+parametric families of quadratically constrained quadratic programs whose semidef-
+inite relaxation is exact at a nominal parameter. Under regularity conditions, they
+show that the relaxation remains exact in a neighbourhood of that parameter. Here,
+the nominal problem, with ρ = 0, is solved exactly by the relaxation, since every token
+set is a point, yet on the instance of Proposition 14 the gap is of exact order ρ2 for
+all small ρ > 0. Their regularity conditions fail at ρ = 0, and enlarging the sets from
+a point produces gaps of second order even for quadratic problems. By homogeneity,
+for instance, the Shor relaxation of
+max
+
+u⊤Qu′ : ∥u∥∞≤ρ, ∥u′∥∞≤ρ
+	
+has the gap ρ2 SDP(Q) −∥Q∥∞→1
+
+, where SDP(Q) is the value of the relaxation at
+ρ = 1. For attention, the gap is created by the secant representation of the exponential,
+since the feasible point in the proof of Proposition 14 has a moment matrix of rank
+one. The second order of Theorem 12 is thus the exact order of the level-one relaxation,
+not an artefact of its analysis.
+The first-order gap bound of Theorem 9 and the second-order bound of Theorem 12
+delimit three regimes. When the score width is small, so are the value-weighted secant
+slack, the score covariance and the attention uncertainty, and the second-order cer-
+tificate is accurate to second order. When one key dominates with a margin γ, the
+first-order certificate is exact up to a term exponentially small in γ, whatever the score
+width. When the query varies and the score width is of order one with several keys
+competing, the slack is of order one. For tokens in boxes, the inapproximability result
+of Theorem 6 shows that no efficient method can then do uniformly better. In this
+19
+
+regime, which on synthetic heads appears as a band of intermediate widths, all meth-
+ods are loose, and branching over the scores is the remedy. For a deployed model this
+gives a design rule. A head is certified to accuracy ε when its attention logits cannot
+swing by more than a fixed fraction of
+p
+ε/ radc under the admissible perturbations
+and the remaining terms of the order bound (41) together stay below ε/2. It is also
+certified when one key dominates by a margin γ ≥log
+ 4(n −1) radc /ε
+
+.
+5 Implementation
+A certificate is only as good as its computation. Interior-point solvers return approx-
+imate primal and dual solutions in floating point, and a value that is slightly too
+small is not a certificate at all. The token dimension of a trained model is large, and
+the score intervals that feed every bound must themselves be certified. This section
+resolves each of these issues and describes how branching over the scores tightens the
+certificate where it is loose. Algorithm 1 summarizes the procedure.
+A head reads each token only through its queries, keys and values. With biases,
+the scores and values are affine functions of Phz, where Ph = [WQ WK WV ]⊤∈Rd′×d
+and d′ = 2dk + dv. For GPT-2 small, d′ = 192 against d = 768. Certificates can be
+computed in coordinates of dimension at most d′ without any loss.
+Proposition 15 (Exact reduction) Let the token sets be balls in Rd and let the columns of V
+form an orthonormal basis of the row space of Ph. Replacing each base coordinate u by V ⊤u
+changes neither p⋆, nor rpp, nor the value of Rexp
+1
+, nor the semidefinite score intervals.
+The reason is that the scores, the values along c and every lifted expression depend
+on a base coordinate u only through its projection V ⊤u (Appendix A). In the reduced
+coordinates each ball becomes
+PhZj =
+
+Ph¯zj + PhV v : ∥v∥≤ρj
+	
+,
+with the biases absorbed into the centres. For GPT-2 the reduction shrinks the semidef-
+inite variable of a head at query position i from side 1 + 768 (i + 1) + (i + 1) to
+1 + 192 (i + 1) + (i + 1), by a factor of about sixteen in the number of entries. It is
+what makes the second-order certificate affordable for trained models.
+Every bound depends on the certified score intervals (12). The score of key j is a
+constant plus a linear function of the query and key perturbations plus the bilinear
+term u⊤
+i Quj, Q = B⊤
+i MBj. Its extreme values over two balls are bounded by the
+Shor relaxation, and the endpoints of the resulting interval are widened by a relative
+10−7 to cover the solver’s tolerance. The bound is exact for the self-score of the query,
+a quadratic function of one ball, by the S-lemma. It is also exact for the bilinear
+term over two centred balls, with value ρiρj∥Q∥, because the off-diagonal block of a
+positive semidefinite matrix whose diagonal blocks have traces at most ρ2
+i and ρ2
+j has
+nuclear norm at most ρiρj. Over two centred boxes it is within the factor KG of the
+maximum [28]. With the linear terms present the problem is a generalized two-ball
+trust-region problem, for which the bound can be loose. On offset synthetic instances
+20
+
+its ratio to the exact maximum reached 1.40 on balls and 1.23 on boxes. At the radii
+used for GPT-2 the linear terms dominate, and the semidefinite intervals are a median
+factor 3.3 narrower than those of the Cauchy–Schwarz inequality. Each interval is
+computed in coordinates of dimension 2dk, by the argument of the exact reduction of
+Proposition 15, in a fraction of a second per key (Appendix B).
+An interior-point solver returns an approximate dual solution whose objective may
+lie slightly below the optimal value of the relaxation. Taken at face value, such a
+number can fall below the true worst case. In a preliminary run on synthetic heads,
+the solver’s objective fell below a feasible value on 230 of 60,154 semidefinite instances,
+by up to 6.6 × 10−4. The remedy is a bound that is valid for any dual point. Write
+the relaxation as
+max
+n
+⟨F, X⟩+ f ⊤x + f0 : Ak(X, x) + bk ∈Kk (k = 1, . . . , K), X ∈S+
+o
+,
+(44)
+with linear maps Ak and cones Kk. Suppose that every feasible point satisfies a priori
+bounds xlo ≤x ≤xhi and Xll ≤δl, together with group budgets P
+l∈Gq Xll/δl ≤1.
+For Rexp
+1
+these follow from the interval constraints, the trace constraints of the balls
+and the interval diagonal. For multipliers λk, let
+fλ = f +
+X
+k
+Ax∗
+k λk,
+Fλ = F +
+X
+k
+AX∗
+k λk,
+f0,λ = f0 +
+X
+k
+λ⊤
+k bk,
+(45)
+where Ax∗
+k
+and AX∗
+k
+are the adjoints of the parts of Ak acting on x and X. Finally,
+let nG be the number of groups plus the number of ungrouped indices with δl > 0.
+Proposition 16 (Safe dual bound) For any multipliers λk ∈K∗
+k, the optimal value of
+problem (44) is at most
+f0,λ +
+X
+l
+max
+
+(fλ)lxlo
+l , (fλ)lxhi
+l
+	
++ nG λ+
+max
+ diag(δ)1/2Fλ diag(δ)1/2
+.
+(46)
+The bound is weak duality with the residual of the dual constraints absorbed by
+the a priori bounds, in the spirit of the rigorous error bounds of Jansson et al. and
+of Neumaier and Shcherbina [50, 51]. The multipliers are the solver’s dual solution
+projected onto the dual cones, and an explicit allowance covers the rounding errors
+of the evaluation (Appendix B). The resulting safe value replaces the solver’s objec-
+tive everywhere. Because it is valid for any dual point, the solver can be stopped at
+moderate tolerances. On GPT-2, feasibility tolerances of 10−6 reduce the solve time
+by a factor five, and the safe value exceeds the solver’s dual objective by a median
+2 × 10−7. Strict feasibility is not needed either. This matters because Rexp
+1
+has no
+strictly feasible point, since the equalities in (R3), (R5) and (R7) give Xv = 0 for the
+vector v with entry −1 at the constant, zeros at the token coordinates and ones at the
+attention weights. Eliminating one weight through P
+j aj = 1 removes this particular
+kernel and is advisable for solvers that rely on interior points.
+21
+
+Definition 4 (Certificate) The certificate of a head instance is
+cert = min
+
+rpp, safe value of Rexp
+1
+	
+.
+(47)
+Both members of the minimum are valid upper bounds. The optimal value of Rexp
+1
+never exceeds rpp, but its safe value can, which is one reason for the minimum. The
+others are that rpp is computed in O(n log n) time, is essentially exact in the margin
+regime, and serves as a fallback when the semidefinite program is not solved.
+When the certificate is loose, it can be tightened by partitioning the admissible
+set in score space. Splitting the interval of key j at its midpoint divides the inputs
+into those with sj(z) below and above the midpoint. Each part is certified by Rexp
+1
+with the lifted score (37) constrained to the half interval and the controls recomputed.
+The maximum over the leaves of a partition is a certificate. Leaves whose certificate
+does not exceed a known feasible value are discarded, and a leaf whose relaxation is
+infeasible contains no input. The second-order bound of Theorem 12 applies to each
+leaf with the controls of the leaf and with the global worst case p⋆in place of the leaf’s
+own. Only φ must remain a lower bound over the whole admissible set. The reason is
+that the first moments of a leaf’s relaxation are admissible inputs of the whole problem
+but not necessarily of the leaf. As the score intervals shrink, the first and third terms
+of the second-order bound (39) vanish, while η radc does not depend on them. Score
+branching therefore drives the gap to at most η radc, which is zero for a fixed query.
+The bound also chooses the split. The bound-lookahead rule computes the controls
+of both children of every candidate key in closed form, evaluates the second-order
+bound (39) on each, and splits the key whose larger child bound is smallest. It costs
+O(n2) closed form evaluations per node. Splitting the key with the largest raw slack
+is often ineffective. The largest slack often sits on keys whose values cannot exceed
+the output, and by the value-weighted sandwich identity of Proposition 4 the slack of
+such keys does not raise the bound.
+The cost is dominated by the semidefinite solves. For a head at query position i the
+reduced lifted vector has dimension (i+1)(d′+1), that is 965, 1,737 and 2,509 for i = 4,
+8 and 12, respectively, on GPT-2. With the task interface of MOSEK [52], the GPT-2
+solves with a varying query take a median 22, 115 and 382 seconds, respectively, on
+four threads, with memory below 18 gigabytes. A modelling layer that dualizes the
+relaxation before passing it to the solver turns every entry of the moment matrix into
+an equality constraint. A single instance at i = 8 then exhausted 186 gigabytes, so the
+direct formulation is essential. The greedy certificate and all controls cost milliseconds
+to seconds. The exact fixed query solver of Theorem 7 costs a median 0.13 seconds per
+GPT-2 head, prompt, query position and radius, and grows linearly with the number
+of keys, from 0.11 seconds at ten keys to 115 seconds at ten thousand in dimension
+eight.
+The single positive semidefinite cone grows with the context, with side 1 + (i +
+1)(d′ +1) at query position i. The proof of the second-order bound of Theorem 12 uses
+the moment matrix only through its principal submatrices indexed by the constant,
+the query, one key and its weight (Appendix A). Requiring only these n submatrices
+to be positive semidefinite therefore gives a weaker relaxation to which the second-
+order bound (39) still applies. It keeps (R1)–(R4), (R6) and the norm constraints of
+22
+
+Algorithm 1 Certificate for one head, one query position and one specification
+Require: weights of the head, token sets Zj, specification c, tolerance ε
+1: reduce the base coordinates to the head subspace (Proposition 15)
+2: compute the score intervals by the semidefinite bounds
+3: compute the controls of Table 1, with φ from the greedy certificate for −c
+4: rpp ←greedy solution of the pattern polytope linear program (33) (Proposition 8)
+5: if the margin gap bound (35) is at most ε then
+6:
+return rpp
+7: end if
+8: solve Rexp
+1
+by an interior-point method; compute its safe value (Proposition 16)
+9: cert ←min{rpp, safe value}
+10: while cert minus the best feasible value exceeds ε and the budget allows do
+11:
+split the open leaf with the largest bound by the bound-lookahead rule; certify
+both children
+12:
+cert ←maximum of the open leaves’ certificates; improve the feasible value
+from the leaves’ first moments
+13: end while
+14: return cert
+(R5) and drops the sums and sign constraints of (R5). Its cones have side at most
+2d′ +2, so its size grows linearly with the number of keys. How much accuracy it gives
+up against Rexp
+1
+is not measured here.
+6 Per-Operation Relaxations
+Linear bound propagation, its optimized variants and polyhedral abstract domains
+relax a network one operation at a time. Each nonlinear operation is replaced by affine
+bounds that are valid on the interval, or the box, of its operands, and the bounds are
+composed by back-substitution. The second-order certificate of Section 4, a moment
+relaxation of the whole head, does the opposite. It couples the second-order terms
+of all keys through one moment matrix. This section shows what the per-operation
+approach costs at second order. On a function whose value and gradient vanish at the
+nominal point, a per-operation relaxation pays the sum of the operations’ individual
+second-order maxima, whereas the true second-order term is one coupled maximum.
+This is a second-order counterpart of the convex barrier of Salman et al. [14].
+Such functions arise as second-order parts and remainders. Linearizing a trans-
+former block F at its nominal input ¯x leaves the remainder
+r(δ) = F(¯x + δ) −F(¯x) −DF(¯x) δ,
+(48)
+which vanishes with its gradient at δ = 0, and so does every linear functional of it.
+Certifying a computation through several blocks requires bounds on such remainders,
+and bound propagation applied to the network that computes the remainder is the
+natural source of them. Consider a symmetric compact convex input set D and oper-
+ations o with operands affine in the perturbation, xo(δ) = ¯xo + Goδ ∈Rko. Given
+23
+
+twice continuously differentiable functions ϕo : Rko →R and weights λo ∈R, the
+second-order part of their weighted sum is
+Ψ(δ) =
+X
+o
+λo ro
+ xo(δ)
+
+,
+ro(x) = ϕo(x) −ϕo(¯xo) −∇ϕo(¯xo)⊤(x −¯xo).
+(49)
+Let ωo ∈Rko collect the half-widths of the operands and let Bo be the operand box,
+namely
+ωo,i = max
+δ∈D (Goδ)i,
+Bo =
+Y
+i
+
+¯xo,i −ωo,i, ¯xo,i + ωo,i
+
+.
+(50)
+A per-operation relaxation bound is a number
+U = max
+δ∈D
+X
+o
+ℓo
+ xo(δ)
+
+,
+(51)
+in which each ℓo is affine and satisfies ℓo ≥λoro on a box containing Bo. For one layer
+of operations, an affine upper bound of λoϕo on the box differs from such an ℓo by
+an affine function. The bounds of linear bound propagation [9, 13], of its optimized
+variant with any choice of slopes [34] and of DeepPoly-type domains [11] are therefore
+of the form (51). Part (iii) of the next proposition covers composed networks.
+Proposition 17 (Per-operation relaxations pay a sum of maxima) The following three
+statements hold.
+(i) Every per-operation relaxation bound satisfies
+U ≥
+X
+o
+max
+n
+0,
+max
+ς∈{±1}ko
+1
+2
+
+λoro(¯xo + ς ◦ωo) + λoro(¯xo −ς ◦ωo)
+o
+.
+(52)
+(ii) If Ko ⪰λo∇2ϕo on Bo for every o, then Ψ(δ) ≤1
+2δ⊤Qδ, where Q = P
+o G⊤
+o KoGo,
+with equality when every ϕo is quadratic and Ko = λo∇2ϕo.
+(iii) If Ψ, with Ψ(0) = 0, is computed by a graph whose operands may depend nonlinearly on
+δ, and U is obtained by back-substituting affine bounds valid on intervals Io ⊇xo(D),
+then the lower bound (52) holds with the back-substitution multipliers ˆλo in place of λo
+and any ωo with ¯xo ± ς ◦ωo ∈Io for all ς ∈{±1}ko.
+For a unary operation the term of the lower bound (52) is at least 1
+2(κo)+ω2
+o, where
+κo is the minimum of λoϕ′′
+o on the operand interval. For a product ϕo(x, y) = xy
+it is |λo|ωo,xωo,y. On a ball of radius ρ, part (ii) gives max Ψ ≤1
+2ρ2λmax(Q)+. The
+mechanism of part (i) is elementary. An affine function that dominates a remainder at
+two opposite corners of a box is, at the centre, at least the average of the remainder’s
+two corner values, although the remainder vanishes there. The nominal input is the
+centre of every operand box at once. In a composed network the multipliers ˆλo depend
+on the slopes chosen downstream. If the slopes tend to the derivatives at the nominal
+point as the radius tends to zero, then ˆλo tends to the adjoint λo = ∂Ψ/∂(output of o)
+and the admissible half-widths to the linearized ones, ρ∥go∥, where go is the gradient
+in δ of a scalar operand. The right side of the lower bound (52) evaluated with these is
+24
+
+then the leading-order lower bound for such relaxations. Over a ball, the comparison
+with the exact term reduces to a comparison between a trace and an eigenvalue.
+Corollary 18 (The effective rank factor) Let D be a ball of radius ρ and let every operation
+be unary with constant curvature λoϕ′′o = κo ≥0 and row go = Go, so that Q = P
+o κogog⊤
+o .
+If Q̸ = 0, then
+max
+D Ψ = 1
+2ρ2λmax(Q),
+U ≥1
+2ρ2 tr Q,
+(53)
+and the level-one Shor relaxation of maxD Ψ attains 1
+2ρ2λmax(Q).
+Every per-operation relaxation thus overestimates the second-order term by at least
+the factor tr Q/λmax(Q), the effective rank, which lies between one and rank Q, while
+a moment relaxation does not. The variance ∥Py∥2/d inside a layer normalization over
+a ball of radius ρ is the simplest instance. Its exact second-order term is ρ2/d, while
+a coordinate-wise relaxation pays (d −1)ρ2/d, a factor d −1 = 767 in GPT-2 small.
+Two consequences follow. First, optimizing the slopes of linear bound propagation
+cannot remove the effect. For one layer the lower bound (52) does not depend on the
+slopes, and for composed networks, under the condition above, its leading term does
+not. Second, the lifted relaxation of a single head applies the coupling of Corollary 18,
+an eigenvalue in place of a trace, at the scale of a head, which is consistent with its
+advantage over bound propagation on single heads. This is an interpretation rather
+than a consequence of the proposition, because the output of a head has a linear part,
+whereas the proposition concerns second-order parts and remainders.
+The two sides can be evaluated on a trained model at the nominal point. For a
+function Ψ computed by a graph of affine maps, unary operations and products, with
+Ψ(0) = 0 and ∇Ψ(0) = 0, let λo be the adjoint of operation o and go, or go,x, go,y,
+the gradients of its operands in δ, all at δ = 0, and let κo = ϕ′′
+o(¯xo). Write H+ for the
+positive semidefinite part of a symmetric matrix H.
+Lemma 19 (Spectral and per-operation second-order terms) The Hessian of Ψ at the
+nominal point is
+H0 =
+X
+o unary
+λoκogog⊤
+o +
+X
+o product
+λo
+ go,xg⊤
+o,y + go,yg⊤
+o,x
+
+,
+(54)
+and on a ball of radius ρ, with sspec = 1
+2ρ2λmax(H0)+,
+sspec ≤1
+2ρ2 tr(H+
+0 ) ≤sop :=
+X
+o unary
+1
+2(λoκo)+ρ2∥go∥2 +
+X
+o product
+|λo|ρ2∥go,x∥∥go,y∥. (55)
+The quantity sspec is the exact second-order maximum of Ψ, and sop is, to leading
+order in ρ, the right side of the lower bound (52) with the adjoints and the linearized
+half-widths. It is the size that Proposition 17 predicts for a per-operation bound.
+The ratio sop/sspec is therefore the predicted looseness of bound propagation on a
+second-order part. It factors into the effective rank tr(H+
+0 )/λmax(H0) and the loss from
+bounding each operation without cancellation. The second inequality of the bound (55)
+replaces each product term by two rank-one terms, through a matrix form of the
+arithmetic–geometric mean inequality (Appendix A).
+25
+
+7 Computational Results
+The theory makes predictions that experiments can test. The gaps should have the
+orders in the perturbation radius that the theorems predict, and the value-weighted
+secant slack, rather than the score width or the raw slack, should govern the accuracy
+of the certificate. Bound propagation should be loose by at least the factor that the
+per-operation analysis predicts. This section tests these predictions on synthetic heads,
+where the regimes of the theory can be probed one at a time, and on every head of
+GPT-2 small, against exact worst cases and against linear bound propagation.
+All computations are in double precision. The semidefinite relaxations are solved
+with MOSEK 11 [52] and the exact references on synthetic heads with Gurobi 13 [53]
+as nonconvex programs (Appendix B). The transformer weights are read with PyTorch
+and the Hugging Face library [54, 55]. Interval bound propagation (IBP), CROWN
+and α-CROWN are those of auto LiRPA 0.8.0 [9, 13, 34], run in double precision with
+the default options of the library. These bound the softmax as one operation, by the
+convex bounds of Wei et al. [18]. The experiments ran on one workstation with an Intel
+Xeon w5-2465X processor (16 cores, 3.1 GHz) and 256 gigabytes of memory, without
+graphics processors. Gaps are measured against exact worst cases where available and
+otherwise against the best feasible value from multistart local ascent, whose starting
+points are listed in Appendix B. Every semidefinite value reported for GPT-2 is the
+safe dual bound of Proposition 16.
+The synthetic heads have d = 8, dk = dv = 4 and n ∈{2, 3, 4} keys, with balls
+or boxes of common radius ρ ∈[0.01, 1] around nominal tokens, of norm
+√
+d in the
+random and rank-one families. Five families probe the regimes of the theory. The first
+consists of random heads at attention temperatures ∥M∥∈{0.1, 0.3, 1, 3, 10}, and the
+second of heads with a dominant key of margin 1 to 8. In the ambiguous heads of the
+third family, two keys tie in score but differ strongly in value along the specification.
+The fourth family has a rank-one query–key matrix. The fifth is a two-key family of
+the type of the sharpness instances of Proposition 10, in which one key raises its score
+while it lowers its value. Its values are proportional to the displacement, so that the
+slopes of all its gaps in the perturbation radius are larger by one. This gives 8,100
+instances, each certified by every method. The reference is a global solve with a time
+limit of 300 seconds for ρ ≤0.2 and 90 seconds for larger radii, except on 40 three-key
+instances of the rank-one family at ρ = 0.2, whose reference is the best feasible value.
+The synthetic runs use the wider log-attention intervals [slo
+j −τ hi, shi
+j −τ lo], which
+contain the log-attention intervals (14), and report the solver’s primal value, which
+differs from the safe value by at most 4×10−8. A smaller rerun with the intervals (14)
+gives the same slopes. The interval pattern bounds combine interval bounds on the
+pattern with the exact support of each value.
+The orders of accuracy are confirmed first. Figure 1 and Table 3 report the slope of
+log(r −p⋆) against log ρ on ρ ≤0.1. The first-order certificate and the interval pattern
+bounds have slopes between 0.99 and 1.04 on the four families of the table, and the
+level-one relaxation between 2.00 and 2.02, on balls and on boxes alike. This is what
+the first- and second-order gap bounds of Theorems 9 and 12 predict. With the unit
+diagonal Y [aj, aj] ≤¯aj in place of (R4), the slopes fall to between 1.10 and 1.35. The
+gaps are then essentially of first order and eventually exceed any bound of second
+26
+
+10−2
+10−1
+perturbation radius ρ
+10−5
+10−4
+10−3
+10−2
+10−1
+certified gap r −p ⋆ (median, IQR)
+  slope 2
+  slope 1
+random heads
+10−2
+10−1
+perturbation radius ρ
+10−4
+10−3
+10−2
+10−1
+  slope 2
+  slope 1
+ambiguous heads
+interval pattern bounds
+first-order (pattern polytope)
+level one, unit diagonal
+level one (this paper)
+Fig. 1 Gap of the interval pattern bounds, the first-order certificate and the level-one relaxation with
+and without its interval diagonal (R4) against the perturbation radius, on random and ambiguous
+synthetic heads with ball token sets (n = 2; medians and interquartile ranges over 10 seeds and all
+configurations).
+Table 3 Slope of the certified gap in the perturbation radius on synthetic heads with ball token
+sets, ρ ≤0.1 (medians of per-series least-squares fits, with interquartile ranges).
+method
+random
+ambiguous
+margin
+rank-one
+interval pattern bounds
+1.02 [1.00, 1.06]
+1.01 [0.98, 1.02]
+1.04 [0.96, 1.09]
+1.01 [0.98, 1.06]
+first order, rpp
+1.00 [0.94, 1.01]
+0.99 [0.98, 0.99]
+1.02 [0.86, 1.12]
+1.00 [0.96, 1.03]
+level one, unit diagonal
+1.10 [1.03, 1.33]
+1.35 [1.24, 1.54]
+1.28 [1.18, 1.44]
+1.14 [1.03, 1.41]
+level one, Rexp
+1
+2.01 [1.93, 2.01]
+2.00 [1.99, 2.01]
+2.02 [1.80, 2.05]
+2.00 [2.00, 2.02]
+order, consistent with the role of (R4) in the proof. At fixed radius the gap of the
+level-one relaxation has order 1.97 to 2.03 in the temperature ∥M∥on random heads.
+The regimes appear as the secant width grows with the temperature ∥M∥at fixed
+radius. On random heads with three keys, the level-one certificate is 125 times tighter
+than the first-order one at wt = 0.05, six times at wt = 1 and still 1.6 times at
+wt = 8. All methods are loose in the band 1 ≤wt ≤8, where several keys compete
+with comparable scores. On half of the seeds, one key dominates at every width. Its
+certified attention weight grows with wt and exceeds 0.9 on all five of these seeds
+from wt = 12 on. On them the first-order certificate becomes essentially exact at
+large widths. The interval pattern bounds are 9.5 to 28 times looser than the level-one
+certificate, depending on the family and the number of keys. Taking the minimum of
+the two certificates, as the certificate of Definition 4 does, costs a median 0.2 seconds
+per synthetic instance.
+The test on a trained model uses every head of GPT-2 small on five plain text
+prompts of 19 to 22 tokens, listed in Appendix B. The query positions are i = 4, 8, 12
+and the last position, counted from zero so that position i attends to i + 1 keys.
+The token sets are balls in the post-normalization space around the actual inputs of
+27
+
+Table 4 Certificate accuracy on GPT-2 small by relative radius, with the relative and
+range-normalized gaps of Section 2.
+ρrel
+units
+median wt
+median relative gap
+range-norm. gap
+share of units
+certificate
+first order
+certificate
+≤1%
+≤10%
+0.001
+720
+0.24
+0.0093
+0.205
+1.8 × 10−4
+54%
+100%
+0.002
+720
+0.48
+0.019
+0.213
+7.3 × 10−4
+32%
+100%
+0.005
+720
+1.21
+0.048
+0.233
+4.8 × 10−3
+16%
+88%
+0.01
+2,160
+2.65
+0.135
+0.322
+0.030
+7%
+37%
+0.02
+2,160
+5.24
+0.212
+0.349
+0.097
+7%
+24%
+the head, with radius ρj = ρrel ∥¯zj∥proportional to each token’s norm, for relative
+radii ρrel between 0.001 and 0.05. Every token in the context, including the query, is
+perturbed. The specification is the direction of the head’s nominal output. A head at
+a given prompt, position and radius is a unit. Slopes in the radius are fitted for each
+head, prompt and position and are called per-unit slopes. The level-one certificate was
+computed on 6,480 units at the positions 4, 8 and 12, and the last position enters the
+exact computations with a fixed query.
+The attention logits of GPT-2 are sensitive to perturbations of the normalized
+tokens, and this places trained heads in a regime of their own. The median secant
+width is 240 to 265 times ρrel (Table 4), so the second-order regime wt ≤1 corresponds
+to perturbations of less than about 0.4% of a token’s norm. At ρrel = 0.01, 94% of the
+units lie in the band 1 ≤wt ≤8 in which all methods are loose on synthetic heads,
+and only two of the 6,480 units have a certified dominant key.
+Table 4 summarizes the accuracy by radius. Radii up to 0.005 use query position
+four, and the radii 0.01 and 0.02 use positions four, eight and twelve. In the second-
+order regime, ρrel ≤0.002, every unit is certified within 10% of its range of motion,
+and at ρrel = 0.001 more than half within 1%. In the band, the level-one certificate
+remains a median factor two tighter than the first-order one and is strictly tighter on
+99.5% of units. At ρrel = 0.01 it pins the worst case to 3% of the nominal spread of
+the head’s output.
+The decisive test of the orders of accuracy of Corollary 13 is the dependence of the
+gap on the radius within each unit. For all 144 heads and five prompts at position four,
+each head and prompt was certified at the same five radii from 0.001 to 0.02 (Figure 2).
+On the three smallest radii, the median per-unit slope of the certificate’s gap is 2.04
+(interquartile range 1.99 to 2.08), against 1.06 for the first-order certificate and 1.00 for
+the output’s range of motion, as the theory predicts. The slopes of the certificate are
+taken over the 716 units with at least two gaps above the numerical floor. The slopes
+between consecutive radii stay near two up to ρrel = 0.01 and fall to 1.83 between 0.01
+and 0.02, where the units enter the band. Measured through tightness radii at two
+tolerances on three heads per layer, the exponent of the certificate is 0.52 and that
+of the first-order certificate 0.87, against the predictions 1/2 and 1, respectively. A
+tightness radius beyond the largest radius tested enters these medians at that radius.
+The measured gaps are the certificate’s own. Stronger ascents, including one that
+alternates the exact maximization over the keys of Theorem 7 with local ascent over
+the query, improve the feasible value by at most 1.4 × 10−9 of the spread. Where the
+28
+
+10−3
+10−2
+relative radius ρrel
+10−3
+10−2
+10−1
+100
+101
+value (median, IQR)
+five-radius ladder, 720 units
+range of motion
+first-order gap
+certificate gap
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+slope dlog(⋅)/dlog ρ on ρrel ≤0.005
+0
+100
+200
+300
+400
+500
+units
+per-unit slopes
+Fig. 2 The order of accuracy on GPT-2 small (all heads, five prompts, query position four). Left:
+gaps of the two certificates and the output’s range of motion against the relative radius (medians and
+interquartile ranges over 720 units). Right: per-unit slopes on ρrel ≤0.005.
+10−5
+10−3
+10−1
+101
+103
+weighted secant slack S
+10−7
+10−6
+10−5
+10−4
+10−3
+10−2
+10−1
+100
+101
+certified gap cert −lb
+raw slack
+10−7
+10−5
+10−3
+10−1
+101
+value-weighted slack
+y = x
+value-weighted slack
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+dispersion 1 −‖a(̄z)‖2
+Fig. 3 The gap of the certificate on GPT-2 small against the weighted secant slack S (left) and
+against the value-weighted slack (right), coloured by the dispersion of the nominal pattern; 6,442
+units.
+band leaves a gap, branching closes most of it. The relative bracket is the certificate
+minus the best feasible value, divided by the range of motion. On prompt zero at
+position four, with 24 semidefinite solves per head and the search rules of Appendix B,
+the median relative bracket falls from 0.087 to 0.020 on the 144 heads at ρrel = 0.01.
+On the 24 hardest heads at ρrel = 0.002, it falls from 0.037 to 0.0049. Its lower end
+stays fixed, so the whole decrease removes slack of the root relaxation. These runs split
+the key with the largest weighted secant slack Sj. On 72 of the heads at ρrel = 0.01,
+the bound-lookahead rule reaches a median bracket of 0.013 instead of 0.029.
+29
+
+Table 5 Exact relative gaps with a fixed query on GPT-2 small (all 144 heads, five prompts, query
+position four; 720 units per radius).
+ρrel
+certificate
+first order
+share of units
+median [IQR]
+max
+median
+within 1%
+0.002
+0.0039 [0.0012, 0.0070]
+0.020
+0.172
+89%
+0.005
+0.010 [0.003, 0.018]
+0.056
+0.181
+50%
+0.01
+0.022 [0.008, 0.039]
+0.13
+0.193
+32%
+0.02
+0.048 [0.018, 0.084]
+0.28
+0.215
+15%
+slope
+2.04 [2.01, 2.07]
+1.04
+The second-order bound of Theorem 12 predicts that the gap is governed by the
+value-weighted secant slack, not by the score width or the raw slack. Figure 3 tests this
+on the 6,442 level-one units whose gap exceeds the numerical floor. In the raw plot,
+units with concentrated attention lie several orders of magnitude below units with
+dispersed attention at the same slack. The right panel replaces S by the value-weighted
+slack
+X
+j
+Sj
+ hmax
+j
+−ˆφmin
+
++ ,
+with ˆφmin the smallest output found by local search, and colours each unit by the
+dispersion 1 −∥a(¯z)∥2 of its nominal pattern. After value weighting, the structure
+disappears on the units with S < 1, because the slack of concentrated heads sits on
+keys with small attention whose values cannot exceed the output. The gap lies below
+the diagonal on 97% of the units. The rank correlation of the gap with S is 0.76, and
+with the value-weighted slack of the figure it is 0.91. The knapsack term of the second-
+order bound (39) itself uses the exact secant gaps, the slack budget and the certified
+lower bound φ. Its rank correlation with the gap is 0.93 overall, 0.99 on the units with
+S < 1 and 0.74 on those with S ≥1. The gap is a median 21% and at most 56% of
+the second-order bound.
+Where it applies, namely for a head whose reading position is protected, the exact
+fixed query solution of Theorem 7 removes the remaining caveat that the reference
+is only a feasible value. Every head of GPT-2 small at the four query positions, five
+prompts and six relative radii was solved exactly with the query fixed. These are
+17,280 units, with certified brackets narrower than 10−10 of the nominal spread of the
+values along the specification, a median 6 × 10−10 of the output’s range of motion.
+The computation bounds each µu by a certified subdivision of the boundary angle of
+its ellipse, in place of the closed form of Theorem 7(iii). Measured against the truth,
+the order of accuracy is the predicted one (Table 5). There the relative gap divides
+the gap against the exact worst case by the exact range of motion, and the slopes
+are per-unit slopes of the logarithm of the gap against that of ρrel between 0.002 and
+0.005. On the 2,880 units at position four, the relative gap of the certificate is 0.004
+at ρrel = 0.002 and 0.048 at 0.02. Its per-unit slope is 2.04, against 1.04 for the first-
+order certificate and 1.00 for the exact range of motion. The gap is at most 0.78 of
+the second-order bound (39). Multistart ascent finds the exact worst case to 10−9 of
+the nominal spread of the values on every one of these units, so with a fixed query the
+30
+
+Table 6 Relative gaps of linear bound propagation and of our certificates on the same GPT-2
+units (all 144 heads, five prompts, query position four; 720 units per row; medians). The last two
+columns are median per-unit ratios to the gap of the certificate.
+query
+ρrel
+IBP
+CROWN
+α-CROWN
+first
+certifi-
+ratio to cert.
+order
+cate
+CROWN
+α
+fixed
+0.002
+5.7
+0.020
+0.016
+0.172
+0.0039
+4.4
+3.9
+0.005
+7.4
+0.053
+0.042
+0.181
+0.010
+4.5
+3.9
+0.01
+11.2
+0.113
+0.090
+0.193
+0.022
+4.5
+3.8
+0.02
+16.8
+0.255
+0.199
+0.215
+0.048
+4.7
+4.0
+varying
+0.001
+7.2
+0.083
+0.072
+0.205
+0.0093
+7.8
+6.7
+0.002
+9.1
+0.186
+0.159
+0.213
+0.019
+8.6
+7.5
+0.005
+15.3
+0.636
+0.527
+0.233
+0.048
+11.8
+9.8
+0.01
+19.2
+2.17
+1.72
+0.269
+0.098
+22.2
+17.5
+0.01
+relative radius ρrel
+10−3
+10−2
+10−1
+relative gap (median, IQR)
+fixed query (against the exact worst case)
+0.001
+0.01
+relative radius ρrel
+10−2
+10−1
+100
+varying query (against the best feasible value)
+CROWN
+α-CROWN
+first order (this paper)
+certificate (this paper)
+Fig. 4 Relative gaps of CROWN, α-CROWN, the first-order certificate and the certificate on the
+same GPT-2 units (720 units per radius; medians and interquartile ranges).
+whole gap is the relaxation’s. Letting the reading position move more than doubles
+the swing of the logits, since the secant width with a varying query is a median 2.36
+to 2.42 times that with a fixed query, depending on the radius.
+Linear bound propagation comes with no order of accuracy, and the comparison
+with it is made on exactly the same footing. It uses the same heads, sets and specifi-
+cations, with 2,880 fixed query units measured against the exact worst case and 2,880
+varying query units measured against the best feasible value. The head is given to
+the bound propagation library in the same reduced coordinates, with each perturbed
+token as a separate input in its own ball. Table 6 and Figure 4 give the result. Interval
+bound propagation is vacuous, with relative gaps between 5.7 and 19, and is omit-
+ted from Figure 4. CROWN and α-CROWN are empirically of second order, with a
+per-unit slope of 2.11 with a fixed query, the same as the certificate, and 2.39 with a
+varying one, against 2.05 for the certificate. These slopes are fitted over the four radii
+31
+
+of each query type, and over 0.002–0.005 alone the certificate’s slope is the 2.04 of
+the exact comparison in Table 5. The constant of bound propagation is larger. With
+a fixed query their gap is 3.8 to 4.7 times the certificate’s at every radius, and with
+a varying query the ratio grows from 7.8 (6.7 for α-CROWN) at ρrel = 0.001 to 22
+(17.5) at 0.01. The certificate is tighter on every one of the 5,760 units, by at least a
+factor two on 96% of them. Bound propagation is fast, 0.01 to 0.02 seconds per unit
+for CROWN and 0.2 to 0.7 seconds for α-CROWN, against a median of 10 seconds
+for the semidefinite certificate with a fixed query and 22 seconds with a varying one.
+At the smallest radii it is tighter than the first-order certificate, so it is the better fast
+bound there. More optimization does not change the picture. On the 1,152 units of
+one prompt, 20 to 500 iterations of α-CROWN at two learning rates move the median
+ratio of its gap to the certificate’s by less than 0.1%. This is what the per-operation
+lower bound of Proposition 17 leads one to expect.
+The last test asks whether the looseness of bound propagation is the sum of per-
+operation maxima that Proposition 17 predicts, on a function where both sides can
+be computed. For a block ℓof GPT-2 and a head of block ℓ+ 1, let one token at
+the input of block ℓbe perturbed in a ball of relative radius ρrel. Let F map the
+residual stream at the input of block ℓto the normalized tokens read by the head, and
+let f be the remainder of F read along the direction to which the head is sensitive.
+Namely, f is the inner product of the remainders of the head’s queries, keys and
+values with the gradient, with respect to them, of the head’s nominal output along
+the specification. The function f vanishes with its gradient at the nominal input, and
+its maximum is, to first order in the head, the amount by which the second-order part
+of the block can move the head’s output. On 132 units (blocks 0–1, 3–4, 6–7 and 9–
+10, the 12 downstream heads, ρrel ∈{0.0005, 0.001, 0.002}, without blocks 0–1 at the
+largest radius), CROWN was run on the network that computes f, and the attained
+maximum of f was found by multistart ascent. The Hessian H0 of f was computed
+with its decomposition (54) over the unary operations and products of the block, with
+the softmax written through exponentials, a sum, a reciprocal and products.
+Three predictions, stated before the computation, were confirmed at ρrel ≤0.001.
+The attained maximum of f equals the exact second-order term sspec to within 0.04%
+to 1.5%, so the remainder is quadratic at these radii. CROWN’s bound is 1.26 to
+2.34 times the per-operation sum sop (median 1.63). It is 1.11 to 1.54 times the per-
+operation terms of the lower bound (52) evaluated on CROWN’s own operations
+and intervals, which after the attention exceed their linearized widths. And the rank
+correlation of CROWN’s looseness with the predicted looseness sop/sspec is 0.98 on
+the 96 units with ρrel ≤0.001 (Figure 5), and 0.90 over all 132 units. CROWN bounds
+the softmax as one operation, whereas sop writes it through exponentials, a sum, a
+reciprocal and products. Counting the softmax as one operation multiplies sop by a
+factor between 0.75 and 1.01 and leaves the rank correlation at 0.98. Over all 132
+units the predicted looseness is large, a median 140 (between 33 and 722), and its
+sources can be named. The effective rank tr(H+
+0 )/λmax(H0) is a median 11 (between
+2.4 and 50). The per-operation sum exceeds the trace by a further factor of about 14,
+because terms of opposite sign do not cancel and the two operands of a product are
+32
+
+101
+102
+103
+predicted looseness sop/sspec
+101
+102
+103
+CROWN bound / attained maximum
+y = x
+ρrel = 0.0005
+ρrel = 0.001
+ρrel = 0.002
+Fig. 5 Looseness of CROWN on the remainder of a GPT-2 block, its bound on max f divided by
+the attained maximum, against the looseness sop/sspec predicted by Lemma 19 (132 units).
+not aligned. With the softmax counted as one operation, the operations of the tanh-
+approximated activation of the multilayer perceptron and the products of attention
+weights and values carry 79% to 92% of the per-operation sum. At the radii where
+the remainder is quadratic, bound propagation is thus loose on these computations
+by at least the per-operation excess that the analysis predicts, and by at most 2.34
+times the excess of Lemma 19. Its single-head looseness of Table 6 is consistent with
+the same phenomenon at a smaller scale.
+8 Conclusion
+Attention is certifiable to second order, and the theory of this paper says when. The
+difficulty lies not in the softmax but in the bilinear interaction of a varying query with
+the keys, which over boxes makes certification NP-hard and, once the attention logits
+can move by a constant, inapproximable. A fixed query or listed substitutions reduce
+the worst case to a separable equation. Elsewhere, a greedy linear program certifies to
+first order, and an exponential cone moment relaxation certifies to second order, an
+order that cannot be improved, with a gap bounded through the value-weighted secant
+slack. Relaxations that treat one operation at a time pay a sum of second-order terms
+instead of one coupled term. On GPT-2 small, the certificate attains the predicted
+order against exact worst cases with the query fixed and is tighter than linear bound
+propagation on every head. The looseness of bound propagation on block remainders
+tracks the predicted excess.
+The analysis concerns one head, with continuous perturbations of the tokens it
+reads and a specification read linearly from its output, and three directions extend
+it. The first is certification through depth, with bounds that couple the second-order
+terms of a block’s operations as the moment relaxation does within a head. The per-
+operation excess measured on GPT-2 blocks, two orders of magnitude, marks what
+33
+
+such bounds could recover. The second is scale. A sparser relaxation keeps the second-
+order bound while its size grows only linearly with the number of keys. The third turns
+the analysis into design. The constant that controls the second-order accuracy of a
+head is explicit and differentiable almost everywhere, so certifiability at a prescribed
+radius can be imposed during training. The accuracy that a model must give up to be
+certified then becomes a well-posed question.
+Code and data availability.
+The implementation of the certificates is available
+at https://github.com/chimera1001/conic-attention-cert. The repository also contains
+the exact worst cases with a fixed query computed for all heads of GPT-2 small.
+34
+
+References
+[1] Vaswani, A., Shazeer, N., Parmar, N., Uszkoreit, J., Jones, L., Gomez, A.N.,
+Kaiser, L., Polosukhin, I.: Attention is all you need. In: Advances in Neural
+Information Processing Systems, vol. 30, pp. 5998–6008 (2017)
+[2] Szegedy, C., Zaremba, W., Sutskever, I., Bruna, J., Erhan, D., Goodfellow, I.,
+Fergus, R.: Intriguing properties of neural networks. In: International Conference
+on Learning Representations (2014)
+[3] Goodfellow, I., Shlens, J., Szegedy, C.: Explaining and harnessing adversarial
+examples. In: International Conference on Learning Representations (2015)
+[4] Zou, A., Wang, Z., Carlini, N., Nasr, M., Kolter, J.Z., Fredrikson, M.: Universal
+and transferable adversarial attacks on aligned language models. arXiv preprint
+arXiv:2307.15043 (2023)
+[5] Katz, G., Barrett, C., Dill, D.L., Julian, K., Kochenderfer, M.J.: Reluplex: An
+efficient SMT solver for verifying deep neural networks. In: Computer Aided Ver-
+ification (CAV 2017). Lecture Notes in Computer Science, vol. 10426, pp. 97–117.
+Springer, Cham (2017)
+[6] Tjeng, V., Xiao, K.Y., Tedrake, R.: Evaluating robustness of neural networks
+with mixed integer programming. In: International Conference on Learning
+Representations (2019)
+[7] Wang, S., Zhang, H., Xu, K., Lin, X., Jana, S., Hsieh, C.-J., Kolter, J.Z.: Beta-
+CROWN: Efficient bound propagation with per-neuron split constraints for neural
+network robustness verification. In: Advances in Neural Information Processing
+Systems, vol. 34, pp. 29909–29921 (2021)
+[8] Wong, E., Kolter, J.Z.: Provable defenses against adversarial examples via the
+convex outer adversarial polytope. In: Proceedings of the 35th International Con-
+ference on Machine Learning. Proceedings of Machine Learning Research, vol. 80,
+pp. 5286–5295 (2018)
+[9] Zhang, H., Weng, T.-W., Chen, P.-Y., Hsieh, C.-J., Daniel, L.: Efficient neural
+network robustness certification with general activation functions. In: Advances
+in Neural Information Processing Systems, vol. 31, pp. 4939–4948 (2018)
+[10] Gowal, S., Dvijotham, K., Stanforth, R., Bunel, R., Qin, C., Uesato, J., Arand-
+jelovic, R., Mann, T., Kohli, P.: Scalable verified training for provably robust
+image classification. In: Proceedings of the IEEE/CVF International Conference
+on Computer Vision (ICCV), pp. 4842–4851 (2019)
+[11] Singh, G., Gehr, T., P¨uschel, M., Vechev, M.: An abstract domain for certifying
+neural networks. Proceedings of the ACM on Programming Languages 3(POPL),
+35
+
+1–30 (2019)
+[12] Raghunathan, A., Steinhardt, J., Liang, P.: Semidefinite relaxations for certi-
+fying robustness to adversarial examples. In: Advances in Neural Information
+Processing Systems, vol. 31, pp. 10877–10887 (2018)
+[13] Xu, K., Shi, Z., Zhang, H., Wang, Y., Chang, K.-W., Huang, M., Kailkhura,
+B., Lin, X., Hsieh, C.-J.: Automatic perturbation analysis for scalable certified
+robustness and beyond. In: Advances in Neural Information Processing Systems,
+vol. 33, pp. 1129–1141 (2020)
+[14] Salman, H., Yang, G., Zhang, H., Hsieh, C.-J., Zhang, P.: A convex relaxation
+barrier to tight robustness verification of neural networks. In: Advances in Neural
+Information Processing Systems, vol. 32, pp. 9835–9846 (2019)
+[15] Shi, Z., Zhang, H., Chang, K.-W., Huang, M., Hsieh, C.-J.: Robustness verifica-
+tion for transformers. In: International Conference on Learning Representations
+(2020)
+[16] Bonaert, G., Dimitrov, D.I., Baader, M., Vechev, M.: Fast and precise certifica-
+tion of transformers. In: Proceedings of the 42nd ACM SIGPLAN International
+Conference on Programming Language Design and Implementation (PLDI ’21),
+pp. 466–481 (2021)
+[17] Huang, P., Wei, D., Isac, O., Wu, H., Wu, M., Barrett, C.: Parameterized abstract
+interpretation for transformer verification. In: Proceedings of the Fortieth AAAI
+Conference on Artificial Intelligence, pp. 35500–35508. AAAI Press, Washington,
+DC (2026)
+[18] Wei, D., Wu, H., Wu, M., Chen, P.-Y., Barrett, C., Farchi, E.: Convex bounds on
+the softmax function with applications to robustness verification. In: Proceedings
+of The 26th International Conference on Artificial Intelligence and Statistics.
+Proceedings of Machine Learning Research, vol. 206, pp. 6853–6878 (2023)
+[19] Jia, R., Raghunathan, A., G¨oksel, K., Liang, P.: Certified robustness to adver-
+sarial word substitutions. In: Proceedings of the 2019 Conference on Empirical
+Methods in Natural Language Processing and the 9th International Joint Con-
+ference on Natural Language Processing (EMNLP-IJCNLP), pp. 4129–4142.
+Association for Computational Linguistics, Hong Kong, China (2019)
+[20] Kumar, A., Agarwal, C., Srinivas, S., Li, A.J., Feizi, S., Lakkaraju, H.: Certifying
+LLM safety against adversarial prompting. In: Conference on Language Modeling
+(COLM) (2024)
+[21] Cohen, J., Rosenfeld, E., Kolter, J.Z.: Certified adversarial robustness via ran-
+domized smoothing. In: Proceedings of the 36th International Conference on
+Machine Learning. Proceedings of Machine Learning Research, vol. 97, pp.
+36
+
+1310–1320 (2019)
+[22] Liao, B.H.-C., Cheng, C.-H., Esen, H., Knoll, A.: Are transformers more robust?
+Towards exact robustness verification for transformers. In: International Confer-
+ence on Computer Safety, Reliability, and Security, pp. 89–103. Springer, Cham
+(2023)
+[23] Rezazadeh, N., Gholami Davoodi, A.: Vertex-Softmax: Tight transformer verifi-
+cation via exact softmax optimization. arXiv preprint arXiv:2605.10974 (2026)
+[24] Shor, N.Z.: Quadratic optimization problems. Soviet Journal of Computer and
+Systems Sciences 25, 1–11 (1987)
+[25] Lasserre, J.B.: Global optimization with polynomials and the problem of
+moments. SIAM Journal on Optimization 11, 796–817 (2001)
+[26] Sherali, H.D., Adams, W.P.: A hierarchy of relaxations between the continu-
+ous and convex hull representations for zero-one programming problems. SIAM
+Journal on Discrete Mathematics 3, 411–430 (1990)
+[27] Chandrasekaran, V., Shah, P.: Relative entropy optimization and its applications.
+Mathematical Programming 161(1–2), 1–32 (2017)
+[28] Alon, N., Naor, A.: Approximating the cut-norm via Grothendieck’s inequality.
+SIAM Journal on Computing 35(4), 787–803 (2006)
+[29] Dinkelbach, W.: On nonlinear fractional programming. Management Science
+13(7), 492–498 (1967)
+[30] Singla, S., Feizi, S.: Second-order provable defenses against adversarial attacks.
+In: Proceedings of the 37th International Conference on Machine Learning.
+Proceedings of Machine Learning Research, vol. 119, pp. 8981–8991 (2020)
+[31] Kim, H., Papamakarios, G., Mnih, A.: The Lipschitz constant of self-attention.
+In: Proceedings of the 38th International Conference on Machine Learning.
+Proceedings of Machine Learning Research, vol. 139, pp. 5562–5571 (2021)
+[32] Cifuentes, D., Agarwal, S., Parrilo, P.A., Thomas, R.R.: On the local stability of
+semidefinite relaxations. Mathematical Programming 193(2), 629–663 (2022)
+[33] Radford, A., Wu, J., Child, R., Luan, D., Amodei, D., Sutskever, I.: Language
+models are unsupervised multitask learners. Technical report, OpenAI (2019)
+[34] Xu, K., Zhang, H., Wang, S., Wang, Y., Jana, S., Lin, X., Hsieh, C.-J.: Fast
+and complete: Enabling complete neural network verification with rapid and
+massively parallel incomplete verifiers. In: International Conference on Learning
+Representations (2021)
+37
+
+[35] Ba, J.L., Kiros, J.R., Hinton, G.E.: Layer normalization. arXiv preprint
+arXiv:1607.06450 (2016)
+[36] Hendrycks, D., Gimpel, K.: Gaussian error linear units (GELUs). arXiv preprint
+arXiv:1606.08415 (2016)
+[37] Elhage, N., Nanda, N., Olsson, C., Henighan, T., Joseph, N., Mann, B., Askell, A.,
+Bai, Y., Chen, A., Conerly, T., DasSarma, N., Drain, D., Ganguli, D., Hatfield-
+Dodds, Z., Hernandez, D., Jones, A., Kernion, J., Lovitt, L., Ndousse, K., Amodei,
+D., Brown, T., Clark, J., Kaplan, J., McCandlish, S., Olah, C.: A mathematical
+framework for transformer circuits. Transformer Circuits Thread (2021)
+[38] Ben-Tal, A., Nemirovski, A.: Lectures on Modern Convex Optimization: Analysis,
+Algorithms, and Engineering Applications. MPS/SIAM Series on Optimization.
+Society for Industrial and Applied Mathematics, Philadelphia (2001)
+[39] Dahl, J., Andersen, E.D.: A primal-dual interior-point algorithm for nonsymmet-
+ric exponential-cone optimization. Mathematical Programming 194(1), 341–370
+(2022)
+[40] P´olik, I., Terlaky, T.: A survey of the S-lemma. SIAM Review 49(3), 371–418
+(2007)
+[41] Nair, P.: Softmax is 1/2-Lipschitz: A tight bound across all ℓp norms. Transactions
+on Machine Learning Research (2026)
+[42] H˚astad, J.: Some optimal inapproximability results. Journal of the ACM 48(4),
+798–859 (2001)
+[43] Raghavendra, P., Steurer, D.: Towards computing the Grothendieck constant.
+In: Proceedings of the Twentieth Annual ACM-SIAM Symposium on Discrete
+Algorithms (SODA 2009), pp. 525–534 (2009)
+[44] Davie, A.M.: Lower bound for KG. Unpublished note (1984)
+[45] Reeds, J.A.: A new lower bound on the real Grothendieck constant. Unpublished
+manuscript (1991)
+[46] Krivine, J.-L.: Constantes de Grothendieck et fonctions de type positif sur les
+sph`eres. Advances in Mathematics 31, 16–30 (1979)
+[47] Schaible, S.: Fractional programming. II, on Dinkelbach’s algorithm. Management
+Science 22(8), 868–873 (1976)
+[48] Goulart, P.J., Chen, Y.: Clarabel: An interior-point solver for conic programs
+with quadratic objectives. arXiv preprint arXiv:2405.12762 (2024)
+[49] Diamond, S., Boyd, S.: CVXPY: A Python-embedded modeling language for
+38
+
+convex optimization. Journal of Machine Learning Research 17(83), 1–5 (2016)
+[50] Jansson, C., Chaykin, D., Keil, C.: Rigorous error bounds for the optimal value in
+semidefinite programming. SIAM Journal on Numerical Analysis 46(1), 180–200
+(2007)
+[51] Neumaier, A., Shcherbina, O.: Safe bounds in linear and mixed-integer linear
+programming. Mathematical Programming 99(2), 283–296 (2004)
+[52] MOSEK ApS: MOSEK Optimizer API for Python, Version 11. (2026)
+[53] Gurobi Optimization, LLC: Gurobi Optimizer Reference Manual, Version 13.0.
+(2026)
+[54] Paszke, A., Gross, S., Massa, F., Lerer, A., Bradbury, J., Chanan, G., Killeen, T.,
+Lin, Z., Gimelshein, N., Antiga, L., Desmaison, A., Kopf, A., Yang, E., DeVito,
+Z., Raison, M., Tejani, A., Chilamkurthy, S., Steiner, B., Fang, L., Bai, J., Chin-
+tala, S.: PyTorch: An imperative style, high-performance deep learning library.
+In: Advances in Neural Information Processing Systems, vol. 32, pp. 8024–8035
+(2019)
+[55] Wolf, T., Debut, L., Sanh, V., Chaumond, J., Delangue, C., Moi, A., Cistac, P.,
+Rault, T., Louf, R., Funtowicz, M., Davison, J., Shleifer, S., Platen, P., Ma, C.,
+Jernite, Y., Plu, J., Xu, C., Le Scao, T., Gugger, S., Drame, M., Lhoest, Q.,
+Rush, A.: Transformers: State-of-the-art natural language processing. In: Liu, Q.,
+Schlangen, D. (eds.) Proceedings of the 2020 Conference on Empirical Methods
+in Natural Language Processing: System Demonstrations, pp. 38–45. Association
+for Computational Linguistics, Online (2020)
+[56] Crescenzi, P., Silvestri, R., Trevisan, L.: On weighted vs unweighted versions
+of combinatorial optimization problems. Information and Computation 167(1),
+10–26 (2001)
+[57] Griewank, A., Walther, A.: Evaluating Derivatives: Principles and Techniques
+of Algorithmic Differentiation, 2nd edn. Society for Industrial and Applied
+Mathematics, Philadelphia (2008)
+39
+
+Appendix A
+Proofs
+This appendix proves the results of the body in the order in which they appear.
+Throughout, for a probability vector a and a vector v we write ¯va = a⊤v, and Λ
+denotes the logistic function, namely
+Λ(x) =
+1
+1 + e−x .
+Proof of Lemma 1
+Let a = σ(s) and let G(s) = diag(a) −aa⊤be the Jacobian of the softmax. For u ∈Rn the
+components of G(s)u are ak(uk −¯ua), so
+∥G(s)u∥1 =
+X
+k
+ak |uk −¯ua|,
+(A1)
+the mean absolute deviation of u under a. Put
+α = max
+k
+uk −¯ua,
+β = ¯ua −min
+k
+uk,
+p =
+X
+k: uk>¯ua
+ak.
+Since the deviations have mean zero,
+X
+k
+ak|uk −¯ua| = 2
+X
+uk>¯ua
+ak(uk −¯ua) = 2
+X
+uk≤¯ua
+ak(¯ua −uk) ≤2 min
+
+pα, (1 −p)β
+	
+. (A2)
+The minimum of pα and (1 −p)β is largest when they are equal, so
+∥G(s)u∥1 ≤2αβ
+α + β ≤α + β
+2
+= 1
+2 range(u),
+(A3)
+where the second inequality is 4αβ ≤(α + β)2. Integrating along the segment from s′ to s,
+σ(s) −σ(s′) =
+Z 1
+0
+G
+ s′ + θ(s −s′)
+
+(s −s′) dθ,
+(A4)
+and applying the bound (A3) with u = s −s′ for every θ gives the first inequality of the
+Lipschitz bound (20), namely ∥σ(s) −σ(s′)∥1 ≤1
+2 range(s −s′). The second holds because
+range(v) ≤2∥v∥∞. The constant cannot be lowered. For n = 2, s = (x, 0) and s′ = (0, 0),
+∥σ(s) −σ(s′)∥1 = 2
+Λ(x) −1
+2
+ = x
+2 + O(x3),
+range(s −s′) = x,
+so the ratio of ∥σ(s) −σ(s′)∥1 to range(s −s′) tends to 1
+2 as x →0, although it never equals
+1
+2.
+□
+Proof of Lemma 2
+The three parts are proved in turn.
+(i) Each weight can be written as
+σj(s) =
+
+1 +
+X
+l̸=j
+esl−sj−1
+,
+which is increasing in sj and decreasing in every sl, l̸ = j. Its extreme values over the
+box are therefore attained at the two corners that appear in the attention intervals (21).
+The largest value ahi
+j has sj at its upper end and the other scores at their lower ends,
+and the smallest value alo
+j has the reverse.
+40
+
+(ii) For l̸ = j,
+shi
+l −slo
+j = (smid
+l
+−smid
+j
+) + 1
+2(∆l + ∆j) ≤(smid
+l
+−smid
+j
+) + ∆.
+With q = P
+l̸=j esmid
+l
+−smid
+j
+, so that ˆaj = (1 + q)−1,
+alo
+j ≥
+1
+1 + e∆q ≥e−∆
+1 + q = e−∆ˆaj,
+(A5)
+because 1 + e∆q ≤e∆(1 + q). The bound ahi
+j
+≤e∆ˆaj follows in the same way from
+slo
+l −shi
+j ≥(smid
+l
+−smid
+j
+) −∆. Summing over the keys,
+X
+j
+ahi
+j ≤e∆,
+X
+j
+(ahi
+j −alo
+j ) ≤(e∆−e−∆)
+X
+j
+ˆaj = 2 sinh ∆.
+(iii) Let x = P
+j̸=j⋆esj−sj⋆, so that x ≤(n −1)e−γ. Then,
+∥σ(s) −ej⋆∥1 = 2
+ 1 −σj⋆(s)
+
+=
+2x
+1 + x,
+which is increasing in x. With x ≤(n−1)e−γ this gives the margin bound (23), namely
+∥σ(s) −ej⋆∥1 ≤
+2(n −1)e−γ
+1 + (n −1)e−γ .
+□
+Proof of Lemma 3
+The function ℓ(t) −et is concave and vanishes at both endpoints, so it is nonnegative on the
+interval and its maximum is attained where its derivative m−et, with m = (ethi −etlo)/w the
+slope of ℓ, vanishes, at t⋆= log m. By the mean value theorem, m = eξ for some ξ ∈(tlo, thi),
+so t⋆lies in the interval. Writing m = etlo(1 + y) with 1 + y = (ew −1)/w,
+D = ℓ(t⋆) −et⋆
+= etlo
++ m (t⋆−tlo) −m = etlo 1 + (1 + y) log(1 + y) −(1 + y)
+
+,
+(A6)
+which is the closed form D = etlo (1 + y) log(1 + y) −y
+
+of the exact secant gap (24).
+The bound by w2
+8 ethi is the classical interpolation error of a convex function whose second
+derivative is at most ethi on the interval, and the bound by ethi −etlo holds because ℓ≤ethi
+and et ≥etlo there. Finally,
+y = w
+2 + O(w2),
+(1 + y) log(1 + y) −y = y2
+2 + O(y3),
+which gives the expansion (26), namely D = w2
+8 etlo(1 + O(w)).
+□
+Proof of Proposition 4
+Put qj = etj and Z = P
+j qj. Since aj = qj + dj and P
+j aj = 1,
+X
+j
+dj = 1 −Z,
+σj = qj
+Z ,
+X
+j
+qjhj = Z ¯hσ,
+and therefore
+X
+j
+(aj −σj)hj = Z ¯hσ +
+X
+j
+djhj −¯hσ =
+X
+j
+djhj −(1 −Z) ¯hσ =
+X
+j
+dj
+ hj −¯hσ
+
+.
+(A7)
+41
+
+Under the secant bounds, the exact secant gap of Lemma 3 gives
+0 ≤dj = aj −etj ≤ℓj(tj) −etj ≤Dj,
+X
+j
+dj = 1 −
+X
+j
+etj ≤1 −
+X
+j
+etlo
+j = Dtot.
+Since d ≥0, the right side of the identity (A7) is at most P
+j dj
+ hj −¯hσ
+
++, and d satisfies
+the constraints 0 ≤dj ≤Dj and P
+j dj ≤Dtot of the knapsack (19), here with the weights
+ hj −¯hσ
+
++.
+□
+The reductions for the complexity results use the infinity-to-one norm of a matrix
+Q ∈Rd1×d2, namely
+Γ⋆(Q) = ∥Q∥∞→1 = max
+
+u⊤Qu′ : u ∈[−1, 1]d1, u′ ∈[−1, 1]d2	
+,
+(A8)
+where the maximum over the boxes equals the maximum over their vertices because
+the form is affine in each argument. Alon and Naor construct in polynomial time,
+from a graph G with edge set E, a matrix A with 2|E| rows and entries in {−1, 0, 1}
+satisfying [28, Proposition 3.2]
+∥A∥∞→1 = 4 MAXCUT(G).
+Two facts follow. First, deciding whether Γ⋆(Q) ≥k for an integer matrix Q and an
+integer k is NP-hard, because deciding whether MAXCUT(G) ≥k is. Second, H˚astad
+proved that the maximum cut cannot be approximated in polynomial time within a
+ratio exceeding 16/17 unless P = NP [42], and the same threshold holds for unweighted
+graphs [56], to which the construction applies. Hence, no polynomial-time algorithm
+returns, for every integer matrix Q, a number ˆΓ with
+Γ⋆≤ˆΓ ≤ϱΓ⋆
+for a fixed ϱ < 17/16,
+unless P = NP, since ˆΓ/(4ϱ) would approximate MAXCUT(G) within the ratio 1/ϱ >
+16/17. For a nonzero integer matrix we also have
+1 ≤Γ⋆(Q) ≤T(Q) :=
+X
+k,l
+|Qkl|.
+Proof of Theorem 5
+Let Q ∈Zd1×d2 be nonzero and let k be an integer with 1 ≤k ≤T = T(Q); for other k the
+question Γ⋆(Q) ≥k is trivial. Let d = d1 + d2 + 2 and split the coordinates into a first block
+of d1 coordinates, a second block of d2 coordinates and two flags f1, f2. The first token and
+the second token, which is the query, are, respectively,
+z1 = (0, u′, 0, 1),
+u′ ∈[−1, 1]d2,
+z2 = (u, 0, 1, 0),
+u ∈[−1, 1]d1,
+so both vary in boxes. Let M be the matrix with
+z⊤Mz′ = T −1 (first block of z)⊤Q (second block of z′),
+let N map z to its f2-coordinate times a fixed unit vector e, and let c = e. Then,
+s1 = u⊤Qu′
+T
+,
+s2 = u⊤Q 0
+T
+= 0,
+h1 = c⊤Nz1 = 1,
+h2 = c⊤Nz2 = 0,
+(A9)
+42
+
+so the values do not depend on the varying coordinates, and
+φ =
+es1
+es1 + es2 = Λ
+u⊤Qu′
+T
+
+.
+(A10)
+Because Λ is strictly increasing, p⋆= Λ(Γ⋆(Q)/T). Since Γ⋆(Q) is an integer, Γ⋆(Q) ≥k
+holds if and only if p⋆≥β for any β in the interval
+
+Λ
+  k−1
+T
+
+, Λ
+  k
+T
+i
+.
+This interval lies in Λ([0, 1]), where Λ′ ≥Λ′(1) > 0.19, so its length is at least 0.19/T, and a
+rational β in it with O(log T) bits is computed in polynomial time. The instance and β have
+a size polynomial in that of (Q, k), which proves the theorem.
+□
+Proof of Theorem 6
+Let Q be a nonzero integer matrix and let SDP(Q) be the value of the semidefinite relax-
+ation of the norm (A8) in which uk and u′
+l are replaced by unit vectors. By Grothendieck’s
+inequality with Krivine’s bound on its constant [46],
+Γ⋆≤SDP(Q) ≤KGΓ⋆,
+where KG < 1.783. Since SDP(Q) ≥Γ⋆≥1, a number U with SDP(Q) ≤U ≤1.001 SDP(Q)
+is computed in polynomial time, and Γ⋆≤U ≤1.785 Γ⋆. In the two-token instance of the
+proof of Theorem 5, use U in place of T. The score of the first token is then ϑ = u⊤Qu′/U,
+which ranges over [−Γ⋆/U, Γ⋆/U], an interval of length between 2/1.785 > 1.12 and 2, so the
+instance is of the type considered in the theorem. Its worst case and the range of its output
+are, respectively,
+p⋆= Λ
+ Γ⋆/U
+
+≤Λ(1),
+max φ −min φ = 2Λ
+ Γ⋆/U
+
+−1 = tanh Γ⋆
+2U ≤tanh 1
+2 < 0.463.
+(A11)
+Suppose that an algorithm returns r with p⋆≤r ≤p⋆+ δ, where
+δ =
+1
+200(max φ −min φ) < 0.003.
+Then,
+1
+2 < r < Λ(1) + 0.003 < Λ(1.5),
+so ˆx = Λ−1(r) lies in [Γ⋆/U, 1.5), and since Λ′ ≥Λ′(1.5) > 0.149 on [0, 1.5],
+0 ≤ˆx −Γ⋆
+U ≤
+δ
+0.149 < 0.021.
+(A12)
+The number ˆΓ = U ˆx, computed in polynomial time, therefore satisfies
+Γ⋆≤ˆΓ ≤Γ⋆+ 0.021 U ≤1.038 Γ⋆,
+an approximation of ∥Q∥∞→1 within a factor 1.038 < 17/16. By the second fact stated before
+the proof of Theorem 5, the inapproximability of the maximum cut, this is impossible unless
+P = NP.
+□
+Proof of Theorem 7
+The three parts are proved in turn.
+43
+
+(i) With the query fixed, the score su and the value hu of each varying key are affine
+functions of its own token, and the pairs (su, hu) range over the sets Cu independently
+of each other. Each Cu is compact, as a continuous image of Zu. Every function λ 7→
+es(h −λ) is affine with slope −es, so µu, a maximum of such functions over a compact
+set, is convex, continuous and strictly decreasing with slopes at most −minCu es < 0.
+The fixed terms are affine and strictly decreasing, and Kf is nonempty because it
+contains the query position. Hence, H is convex, continuous and strictly decreasing,
+and it tends to +∞and −∞at −∞and +∞, respectively, so it has a unique root λ⋆.
+For every admissible input z and every λ, separability gives
+X
+j
+esj(z) hj(z) −λ
+
+≤
+X
+k∈Kf
+esk(hk −λ) +
+X
+u∈Kv
+µu(λ) = H(λ),
+(A13)
+with equality for tokens realizing maximizers of the µu(λ). Since the denominator
+P
+j esj(z) is positive, φ(z) ≤λ whenever the left side of inequality (A13) is nonpositive.
+At λ = λ⋆the right side is zero, so φ(z) ≤λ⋆for every input, and the maximizing
+tokens give equality. Therefore, p⋆= λ⋆, and it is attained.
+(ii) The set Cu is the image of a polytope under an affine map into the plane, hence a
+polygon. For a box or zonotope ¯z+B[−ω, ω] with ru generators it is a zonogon generated
+by ru segments, with at most 2ru vertices obtained by sorting the generators by angle.
+For the hull of mu points it is the planar convex hull of their images, with at most mu
+vertices. From the projected generators or points, the constructions cost O(ru log ru)
+and O(mu log mu) operations, respectively. Let f(s, h) = es(h −λ). If maxCu h > λ,
+the maximum of f is positive and attained in {h > λ}, where
+log f(s, h) = s + log(h −λ)
+is concave with a gradient whose first component equals one. It has no stationary point,
+so the maximum lies on the boundary of Cu. On an edge parametrized as (s0 +ατ, h0 +
+βτ), τ ∈[0, 1], the concave function ατ +log(h0 +βτ −λ) is maximized at an endpoint
+or at the stationary point
+h0 + βτ −λ = −β/α.
+If maxCu h ≤λ, then f ≤0, and maximizing f means minimizing es(λ−h), whose log-
+arithm s+log(λ−h) is concave where h < λ. The minimum of a concave function over a
+polygon is attained at a vertex, and the value zero is attained if h = λ somewhere. Each
+µu(λ) is therefore computed by one pass over the vertices and edges of Cu, and each
+evaluation of H costs O(|Kf| + P
+u Vu) operations. Since p⋆∈[minj hmin
+j
+, maxj hmax
+j
+]
+and H is strictly decreasing, bisection on λ with the sign of H computes p⋆to accuracy
+ε in O(log(R/ε)) evaluations.
+(iii) The same case analysis applies to a filled ellipse Cu. If maxCu h > λ, the maximum lies
+on the boundary because log f has no stationary point. If maxCu h = λ, then µu(λ) = 0,
+attained where h is largest, which includes a boundary point. Otherwise, h < λ on Cu,
+and µu(λ) is minus the minimum of es(λ −h), whose logarithm is concave. A concave
+function attains its minimum over a compact convex set at an extreme point, which
+here lies on the boundary. Write the boundary as (s(θ), h(θ)) = (s0, h0)+A(cos θ, sin θ)
+with A ∈R2×2, which covers degenerate ellipses as well. Then,
+d
+dθ f
+ s(θ), h(θ)
+
+= es(θ)
+s′(θ)
+ h(θ) −λ
+
++ h′(θ)
+
+,
+and the bracket is a trigonometric polynomial of degree at most two. Unless it vanishes
+identically, in which case f is constant on the boundary, it has at most four zeros in a
+period. The substitution x = tan(θ/2) turns them into the real roots of a polynomial
+44
+
+of degree at most four, and θ = π is checked separately. Hence, µu(λ) is the largest
+value of f at no more than five angles, computed in a constant number of operations,
+and the costs of evaluating H and of computing p⋆follow as in part (ii).
+□
+Proof of Proposition 8
+For a in the box, every coordinate satisfies
+|aj −ˆaj| = |aj −bj| + |bj −ˆaj|,
+because bj is the point of [alo
+j , ahi
+j ] closest to ˆaj; on the box the cut therefore reads ∥a−b∥1 ≤
+ϵ′. The polytope A is nonempty, since it contains the pattern of every admissible input. Write
+a −b = p −q with p, q ≥0, let δ = 1 −P
+j bj and suppose δ ≥0, the other case being
+symmetric. Then,
+X
+j
+pj = δ + m,
+X
+j
+qj = m,
+∥a −b∥1 = δ + 2m
+for some m ≥0 when p and q have disjoint supports. For a fixed m, the best p fills the keys
+in decreasing order of hmax
+j
+up to their capacities ahi
+j −bj with a total mass δ + m, and the
+best q empties the keys in increasing order of hmax
+j
+down to their floors bj −alo
+j with a total
+mass m. These are two fractional knapsacks, with values F +(δ+m) and F −(m), F + concave
+and F −convex. If the two solutions overlap on a key, the net transfer p −q is still feasible,
+with the same objective and a smaller ℓ1 cost, so
+rpp =
+X
+j
+hmax
+j
+bj + max
+n
+F +(δ + m) −F −(m) : m ≥0, δ + 2m ≤ϵ′o
+.
+(A14)
+The function maximized in the expression (A14) for rpp is concave and piecewise linear, with
+right derivative equal to the difference of hmax between the next receiver and the next donor,
+which is nonincreasing in m. It is maximized by increasing m from zero until δ + 2m = ϵ′
+or the derivative becomes nonpositive, which is the two-phase rule. Sorting costs O(n log n)
+operations and each phase O(n).
+□
+Proof of Theorem 9
+Validity was shown after the definition of the pattern polytope certificate, Definition 2. Let a⋆
+be optimal in the linear program (33), which maximizes P
+j ajhmax
+j
+over the pattern polytope
+A, and choose ˜zj ∈Zj with hj(˜zj) = hmax
+j
+for every key, the query being one of them; ˜z is an
+admissible input. Its pattern ˜a = σ(s(˜z)) satisfies ∥˜a −ˆa∥1 ≤ϵ because (ˆa, ϵ) is certified, and
+φ(˜z) =
+X
+j
+˜ajhmax
+j
+≤p⋆.
+The midpoint m = 1
+2(maxj hmax
+j
++minj hmin
+j
+) of the range of the values satisfies |hmax
+j
+−m| ≤
+radc for every j. Since P
+j(a⋆
+j −˜aj) = 0,
+rpp −p⋆≤
+X
+j
+ a⋆
+j −˜aj
+ hmax
+j
+−m
+
+≤∥a⋆−˜a∥1 radc
+≤
+ ∥a⋆−ˆa∥1 + ∥ˆa −˜a∥1
+
+radc ≤2ϵ radc .
+(A15)
+The width form follows with ϵ = ∆/2. For the margin gap bound (35), let j⋆be the dominant
+key and ϵm = 2(n −1)e−γ/(1 + (n −1)e−γ) the radius in the margin bound (23). By the
+45
+
+attention intervals (21), alo
+j⋆= (1 + P
+l̸=j⋆eshi
+l −slo
+j⋆)−1, and every exponent is at most −γ by
+the definition of the margin, so
+alo
+j⋆≥
+ 1 + (n −1)e−γ−1,
+and hence every a in the box and the simplex satisfies
+∥a −ej⋆∥1 = 2(1 −aj⋆) ≤2(1 −alo
+j⋆) ≤ϵm.
+The cut ∥a −ej⋆∥1 ≤ϵm of the margin pair is therefore implied by the attention intervals,
+and the pattern polytope of the width pair is contained in that of the margin pair. The gap
+bound (34) applied to the margin pair gives the margin gap bound (35) for the certificate
+with the width pair.
+□
+Proof of Proposition 10
+Take d = 3, the fixed query z2 = e1, which is also the second key, and the first key z1 = e2+te3
+with |t| ≤ρ, so that B1 = e3 and U1 = [−ρ, ρ]. Let
+M = λ e1e⊤
+3 ,
+N = −e1(e1 + 2e3)⊤,
+c = e1,
+so that the value of a token z along c is h(z) = −(e⊤
+1 z) −2(e⊤
+3 z). Then, s2 = 0, s1 = λt,
+h2 = −1 and h1 = −2t, and the output is
+φ(t) = −1 + Λ(λt) (1 −2t).
+(A16)
+Its derivative,
+φ′(t) = Λ(λt)
+
+λ
+ 1 −Λ(λt)
+
+(1 −2t) −2
+
+,
+is negative for λ ≤1
+2 and |t| ≤1
+2, so
+p⋆= φ(−ρ) = −1 + Λ(−λρ)(1 + 2ρ).
+The score intervals of the two keys are, respectively, [−λρ, λρ] and {0}, so ∆= 2λρ, the
+midpoint pattern is uniform, hmax = (2ρ, −1) and radc = 1
+2(1 + 2ρ). The interval bound
+a1 ≤Λ(λρ) is tighter than the width cut a1 ≤1
+2 + λρ
+2 , so
+rpp = −1+Λ(λρ)(1+2ρ),
+rpp−p⋆= (1+2ρ)
+ Λ(λρ)−Λ(−λρ)
+
+= (1+2ρ) tanh λρ
+2 . (A17)
+Since 1
+2∆radc = λρ
+2 (1 + 2ρ) and tanh x = x(1 + O(x2)), the gap formula (36) follows.
+□
+Proof of Proposition 11
+For the width pair the first phase of the greedy transfer is void, because ˆa lies in the box and
+on the simplex. The second phase moves mass from donors to receivers at a cost of two units
+of budget per unit of mass. By the greedy solution of Proposition 8, the transfer is optimal
+for all data. The order in which it visits the keys depends only on hmax. After a small change
+of ϵ or of ahi
+j
+it therefore performs the same transfers, with the same saturated keys and
+the same last receiver and donor, which lie strictly inside their intervals by assumption. The
+three parts are proved in turn.
+(i) On the fixed polytope A, rpp is a maximum of functions linear in hmax. Such a max-
+imum is convex, and it is differentiable where its maximizer is unique, with gradient
+equal to that maximizer.
+(ii) A change δ of ϵ changes the mass moved from j−to j+ by δ/2, which is feasible for
+small |δ| of either sign because both keys lie strictly inside their intervals, so
+rpp(ϵ + δ) −rpp(ϵ) = 1
+2
+ hmax
+j+
+−hmax
+j−
+
+δ.
+46
+
+(iii) A change δ of ahi
+j moves a mass δ between j+ and j. The budget is unchanged, because
+the deviations of aj and aj+ from ˆa change by δ in opposite directions, and the move
+is feasible for small |δ| because j+ lies strictly inside its interval. Receivers are filled in
+decreasing order of hmax, so hmax
+j
+≥hmax
+j+
+and
+rpp
+ahi
+j +δ −rpp
+ahi
+j =
+ hmax
+j
+−hmax
+j+
+
+δ.
+□
+Validity of Rexp
+1
+and rexp ≤rpp
+For an admissible input with base coordinates u and pattern a = a(z), let X be the moment
+matrix of (u, a), and let τ = lse(s(z)) and tj = log aj. Then, (R1) holds because ∥uk∥≤
+ρk, and (R2) holds because tj = sj −τ = log aj lies in the log-attention interval (14),
+[log alo
+j , log ahi
+j ], by the attention intervals of Lemma 2(i). Constraint (R3) holds because
+aj = etj ≤ℓj(tj) and a ∈[alo, ahi], and (R4) because (aj −alo
+j )(ahi
+j −aj) ≥0. Constraint
+(R5) holds because
+∥ajuj∥≤ρjaj,
+∥(1 −aj)uj∥≤ρj(1 −aj),
+X
+j
+ajuk = uk,
+X
+j
+ajal = al,
+ajal ≥0,
+(R6) because the pair is certified, and (R7) because the moment matrix of a single point
+is the rank-one matrix (1, ξ)(1, ξ)⊤. Moreover, Φ(X) = φ(z). For the comparison with the
+first-order certificate, (R5) gives g⊤
+j Y [aj, uj] ≤∥gj∥ρj¯aj, so that
+Φ(X) ≤
+X
+j
+¯aj
+ hj(¯zj) + ρj∥gj∥
+
+=
+X
+j
+¯ajhmax
+j
+,
+while (R3) and (R6) place ¯a in the pattern polytope.
+□
+Proof of Theorem 12
+Let X, τ and t be feasible for Rexp
+1
+, with first moments ¯u, ¯a, and let Σ = Y −¯ξ¯ξ⊤be the
+covariance matrix of X. It is the Schur complement of the entry X00 = 1 in the moment
+matrix (11), whose first row is (1, ¯ξ⊤) and whose lower right block is Y , and hence positive
+semidefinite by the moment conditions (R7). Write hj(u) for the value of key j along c at
+the base coordinate u, so that hj(u) = hj(¯zj) + g⊤
+j u. The proof has four steps.
+Step 1: the objective at the first moments. The objective (38) is
+Φ(X) =
+X
+j
+
+¯aj hj(¯zj) + g⊤
+j Y [aj, uj]
+
+.
+Splitting Y [aj, uj] = ¯aj ¯uj + Σ[aj, uj] in it gives
+Φ(X) =
+X
+j
+¯aj hj(¯uj) +
+X
+j
+g⊤
+j Σ[aj, uj].
+(A18)
+By the Cauchy–Schwarz inequality for the positive semidefinite matrix Σ,
+g⊤
+j Σ[aj, uj]
+ ≤
+q
+Σ[aj, aj]
+q
+g⊤
+j Σ[uj, uj]gj.
+(A19)
+By (R4) and (R3), and by (R1),
+Σ[aj, aj] ≤(¯aj −alo
+j )(ahi
+j −¯aj) ≤1
+4(ahi
+j −alo
+j )2,
+g⊤
+j Σ[uj, uj]gj ≤g⊤
+j Y [uj, uj]gj ≤∥gj∥2 tr Y [uj, uj] ≤ν2
+c,j.
+47
+
+Hence,
+Φ(X) ≤
+X
+j
+¯aj hj(¯uj) + 1
+2
+X
+j
+ ahi
+j −alo
+j
+
+νc,j.
+(A20)
+Step 2: the softmax sandwich. Let σ = σ(t), which equals the softmax of the lifted scores
+¯s(X) because t = ¯s(X) −τ. By (R2), (R3) and the value-weighted sandwich identity of
+Proposition 4 applied with hj = hj(¯uj),
+X
+j
+¯aj hj(¯uj) = ¯hσ +
+X
+j
+dj
+ hj(¯uj) −¯hσ
+
+,
+(A21)
+where ¯hσ = P
+j σjhj(¯uj), 0 ≤dj ≤Dj and P
+j dj ≤Dtot.
+Step 3: the lifted scores. By the expression (37), the lifted score differs from the score of
+the first moments by a covariance term, namely
+¯sj(X) −sj(¯u) =
+
+B⊤
+i MBj, Σ[ui, uj]
+
+.
+For a positive semidefinite block matrix, the nuclear norm of an off-diagonal block is at most
+the geometric mean of the traces of the diagonal blocks, so
+¯sj(X) −sj(¯u)
+ ≤∥B⊤
+i MBj∥
+q
+tr Σ[ui, ui] tr Σ[uj, uj] ≤∥B⊤
+i MBj∥ρiρj ≤η,
+(A22)
+and the same bound holds for j
+=
+i. By the Lipschitz bound of Lemma 1, ∥σ −
+σ(s(¯u))∥1 ≤η. The first moments ¯u form an admissible input by (R1), with output
+φ(¯u) = P
+j σj(s(¯u))hj(¯uj). Centring the values at the midpoint m of their range, so that
+|hj(¯uj) −m| ≤radc,
+¯hσ −φ(¯u) =
+X
+j
+ σj −σj(s(¯u))
+ hj(¯uj) −m
+
+≤η radc .
+(A23)
+Step 4: assembly. From inequality (A23),
+¯hσ ≤p⋆+ η radc,
+¯hσ ≥φ(¯u) −η radc ≥φ −η radc .
+Since hj(¯uj) ≤hmax
+j
+, every factor in the identity (A21) satisfies hj(¯uj) −¯hσ ≤χj, and
+since d ≥0 the sum in that identity is at most P
+j djχj ≤KN(χ, D, Dtot). Combining with
+inequality (A20),
+Φ(X) ≤p⋆+ η radc + KN(χ, D, Dtot) + 1
+2
+X
+j
+ ahi
+j −alo
+j
+
+νc,j.
+(A24)
+Taking the supremum over feasible points gives the second-order bound (39).
+For boxes Uk = {|u| ≤ωk}, (R1) is replaced by the constraints
+|¯uk| ≤ωk,
+Y [uk, uk]ll ≤ω2
+k,l.
+The first moments are again admissible. The diagonal constraints give tr Σ[uk, uk] ≤
+tr Y [uk, uk] ≤∥ωk∥2 = ρ2
+k, so Step 3 holds with the circumradii, and since |Ylm| ≤
+(YllYmm)1/2 for a positive semidefinite matrix,
+g⊤
+j Y [uj, uj]gj ≤
+X
+l,m
+|gj,l| |gj,m| ωj,lωj,m =
+X
+l
+|gj,l|ωj,l
+2
+= ν2
+c,j,
+(A25)
+so Step 1 holds with the directional value width νc,j = max|u|≤ωj |g⊤
+j u| of the box.
+Every step uses the moment matrix only through its first moments and its principal
+submatrices indexed by the constant, the query, key j and the weight of key j, together with
+(R1)–(R4). The bound therefore also holds for the relaxation in which only these submatrices
+are required to be positive semidefinite.
+□
+48
+
+Proof of Corollary 13
+The second-order bound (39) of Theorem 12 states that
+rexp −p⋆≤KN(χ, D, Dtot) + η radc +1
+2
+X
+j
+ ahi
+j −alo
+j
+
+νc,j.
+The two parts are proved in turn.
+(i) The output is a convex combination of values, so minl hmin
+l
+is itself a certified lower
+bound on min φ, and the first-order certificate for −c never returns a smaller one;
+one may therefore assume φ ≥minl hmin
+l
+. Since hmax
+j
+≤maxl hmax
+l
+, this gives χj ≤
+(2 + η) radc, and by the exact secant gap of Lemma 3
+KN ≤(2 + η) radc min
+nX
+j
+Dj, Dtot
+o
+≤(2 + η) radc min{S, Dtot}.
+The last term of the second-order bound is at most 1
+2νcW, with W = P
+j(ahi
+j −alo
+j ),
+which gives the first inequality of the order bound (41). For the second, wj ≤2∆by
+the width bound (15), so that, by the multiplicative interval bounds of Lemma 2(ii),
+S ≤(2∆)2
+8
+X
+j
+ahi
+j ≤∆2
+2 e∆,
+W ≤2 sinh ∆.
+(ii) The argument is in exact arithmetic. By the Cauchy–Schwarz inequality, each score
+satisfies
+sj −¯z⊤
+i M ¯zj
+ ≤∥M∥
+ ρ∥¯zj∥+ ρ∥¯zi∥+ ρ2
+,
+so the score intervals, whether computed by this inequality or by the semidefinite
+bounds, which are never wider, have width
+∆≤2∥M∥(2R0ρ + ρ2) ≤1
+for ρ ≤ρ1.
+Moreover,
+η ≤∥M∥ρ2 ≤∥M∥(2R0ρ + ρ2) ≤1
+2,
+νc ≤βcρ,
+radc ≤r0,c + νc ≤r0,c + βc.
+Substituting into the second inequality of the order bound (41), namely
+rexp −p⋆≤radc
+
+(2 + η) ∆2
+2 e∆+ η
+
++ νc sinh ∆,
+the inequalities
+e∆≤e,
+∆2 ≤4∥M∥2(2R0 + 1)2ρ2,
+sinh ∆≤∆sinh 1
+gives
+rexp −p⋆≤(r0,c + βc)
+
+5
+2 · e
+2 · 4∥M∥2(2R0 + 1)2 + ∥M∥
+
+ρ2
++ 2 sinh(1) βc∥M∥(2R0 + 1)ρ2 ≤Khρ2.
+(A26)
+For the first-order certificate, the gap bound of Theorem 9 gives
+rpp −p⋆≤∆radc ≤2∥M∥(2R0 + 1)ρ (r0,c + βc) = K′
+hρ.
+The bounds on the tightness radii follow, since a certificate whose gap is at most
+Kρq on [0, ρ1] is within ε of the truth for all ρ ≤min{ρ1, (ε/K)1/q}. On the two-key
+instances of Proposition 10, the gap of the first-order certificate is at least λρ
+4 , because
+tanh x ≥x/2 for 0 ≤x ≤1
+2, so it exceeds ε as soon as ρ > 4ε/λ.
+□
+49
+
+Proof of Proposition 14
+Take d = 4, the fixed query z2 = e1, which is also the second key, and the first key z1 =
+e2 + u1e3 + u2e4 with ∥u∥≤ρ, so that B1 = [e3 e4]. Let
+M = λ e1e⊤
+3 ,
+N = −e1(e1 + 2e4)⊤,
+c = e1.
+Then, s2 = 0, s1 = λu1, h2 = −1 and h1 = −2u2, and the output is
+φ(u) = −1 + Λ(λu1)(1 −2u2).
+The score of the first key ranges over [−λρ, λρ]. Both attention weights therefore have the
+interval [Λ(−λρ), Λ(λρ)], and both log-attention intervals have the width w = λρ, since
+log Λ(x) −log Λ(−x) = x. The width pair is ˆa = ( 1
+2, 1
+2) and ϵ = λρ, and η = 0 because the
+query is fixed.
+Let u⋆be a worst-case input, s⋆= λu⋆
+1 and σ = (Λ(s⋆), Λ(−s⋆)) its pattern. For δ ≥0,
+let ¯a = (σ1 +δ, σ2 −δ), let X be the moment matrix of the point (u⋆, ¯a), and let τ = −log ¯a2
+and t = (s⋆−τ, −τ). Since X is the moment matrix of a single point with ∥u⋆∥≤ρ and ¯a
+on the simplex, (R1), (R5) and (R7) hold, and (R4) holds when ¯a lies in its intervals. The
+lifted scores are the scores of u⋆, and ¯a2 = et2, while
+et1 = es⋆
+(σ2 −δ) = σ1 −es⋆
+δ ≤¯a1.
+The secant constraint of the second key holds because the secant lies above the exponential.
+That of the first key, ¯a1 ≤ℓ1(t1), is equivalent to
+δ ≤σ2
+ ℓ1(t1) −et1
+,
+(A27)
+because 1+es⋆= 1/σ2. The remaining constraints, the intervals of ¯a, t and τ and the pattern
+cut (R6), hold for δ of order ρ2 and small ρ, because |s⋆| stays below λρ by a margin of order
+ρ, as shown next. The objective is
+Φ(X) = ¯a1h1(u⋆) + ¯a2h2 = p⋆+ δ
+ 1 −2u⋆
+2
+
+.
+Since φ(ρv) = φ(0) + ρ∇φ(0)⊤v + O(ρ2) uniformly for ∥v∥≤1, every maximizer satisfies
+∇φ(0)⊤u⋆/ρ ≥∥∇φ(0)∥−O(ρ). As ρ →0, therefore, u⋆/ρ →(λ, −4)/
+√
+16 + λ2, the direction
+of the gradient (λ/4, −1) of φ at the origin. Hence, s⋆/(λρ) →κ = λ/
+√
+16 + λ2 < 1, σ →
+( 1
+2, 1
+2) and 1 −2u⋆
+2 ≥1 for small ρ. At δ = 0 the log-attention t1 = log Λ(s⋆) lies at a relative
+position x, measured from the centre of its interval in units of the half-width, with x →κ,
+and for 0 ≤δ ≤λ2ρ2 the relative position moves by O(ρ). Since the second derivative of the
+exponential is at least etlo on the interval, the secant gap at relative position x satisfies
+ℓ1(t) −et ≥1
+2etlo
+(t −tlo)(thi −t) = w2
+8 etlo 1 −x2
+.
+Fix κ′ ∈(κ, 1) and choose
+δ = σ2 w2
+8 etlo 1 −κ′2
+,
+which is of order ρ2. For small ρ it satisfies the condition (A27) and the remaining constraints,
+so that
+lim inf
+ρ→0
+rexp −p⋆
+ρ2
+≥lim
+ρ→0
+δ
+ρ2 = λ2
+32
+ 1 −κ′2
+.
+Letting κ′ →κ and using 1 −κ2 = 16/(16 + λ2) gives the lower bound (43).
+For the value-weighted secant slack, the first-order certificate for −c gives φ = −1
+2 +O(ρ)
+by the first-order gap bound of Theorem 9. Hence, χ1 = 1
+2 +O(ρ) and χ2 = 0 for small ρ. By
+the expansion (26) of the exact secant gap, D = w2
+8 etlo(1 + O(w)), D1 =
+1
+16λ2ρ2 1 + O(ρ)
+
+,
+while Dtot = 1 −2Λ(−λρ) is of order ρ. The knapsack therefore puts the mass D1 on the
+first key, and KN(χ, D, Dtot) = χ1D1 =
+1
+32λ2ρ2 1 + o(1)
+
+.
+□
+50
+
+Proof of Proposition 15
+Let Π = V V ⊤be the orthogonal projection onto the row space of Ph, which is spanned by
+the columns of WQ, WK and WV . Then,
+M = ΠMΠ,
+N⊤c = ΠN⊤c,
+so every score, every value along c and every lifted expression in the lifted score (37) and
+the lifted objective (38) depends on a base coordinate u only through V ⊤u, and on a second
+moment block Y only through V ⊤Y V . The map V ⊤sends the ball of radius ρj in Rd onto
+the ball of radius ρj in the reduced space, because ∥V ⊤u∥≤∥u∥and V ⊤(V v) = v with
+∥V v∥= ∥v∥. The sets of reachable query, key and value vectors, and hence p⋆and the support
+values hmax
+j
+, are therefore the same in both coordinate systems. For the relaxations, let
+T = diag
+ 1, V ⊤, . . . , V ⊤, In
+
+.
+Let X be feasible in the original coordinates. Then, TXT ⊤is positive semidefinite, its first
+moments V ⊤¯uk have norm at most ∥¯uk∥, and its diagonal blocks satisfy tr V ⊤Y [uk, uk]V ≤
+tr Y [uk, uk] because V V ⊤⪯I. The norms in (R5) do not increase, and the linear constraints
+and the objective, which involve the base coordinates only through V ⊤, are unchanged, so
+the reduced relaxation has at least the same value. Conversely, if X′ is feasible in the reduced
+coordinates, T ⊤X′T is feasible in the original ones with the same objective, because V has
+orthonormal columns and preserves traces and norms. The same two maps apply to the
+semidefinite score bounds.
+□
+Proof of Proposition 16
+For a feasible point and multipliers in the dual cones, every λ⊤
+k
+ Ak(X, x)+bk
+
+is nonnegative,
+so
+⟨F, X⟩+ f⊤x + f0 ≤f0,λ + f⊤
+λ x + ⟨Fλ, X⟩.
+The linear term is at most P
+l max{(fλ)lxlo
+l , (fλ)lxhi
+l }. For the matrix term, indices with
+δl = 0 have Xll = 0, hence a zero row and column, and the remaining part of X can be
+written as diag(δ)1/2 ˜
+X diag(δ)1/2 with ˜
+X ⪰0 and tr ˜
+X = P
+l Xll/δl ≤nG by the group
+budgets. Then,
+⟨Fλ, X⟩=
+
+diag(δ)1/2Fλ diag(δ)1/2,
+˜
+X
+
+≤λ+
+max
+ diag(δ)1/2Fλ diag(δ)1/2
+tr ˜
+X.
+□
+Proof of Proposition 17
+The three parts are proved in turn.
+(i) Fix an operation o and a sign vector ς. The two points ¯xo ± ς ◦ωo are opposite corners
+of Bo, where ℓo ≥λoro; since ℓo is affine,
+ℓo(¯xo) = 1
+2
+ ℓo(¯xo + ς ◦ωo) + ℓo(¯xo −ς ◦ωo)
+
+,
+which is at least the bracket in the lower bound (52). Also, ℓo(¯xo) ≥λoro(¯xo) = 0.
+Since 0 ∈D and xo(0) = ¯xo for every o, U is at least the value of its objective at δ = 0,
+which is P
+o ℓo(¯xo). For a unary operation, Taylor’s theorem gives
+λoro(¯xo ± ωo) = 1
+2λoϕ′′
+o(ξ±) ω2
+o ≥1
+2κo ω2
+o;
+for a product, ro(¯x + a, ¯y + b) = ab, so the bracket equals λoς1ς2ωo,xωo,y, whose
+maximum over the signs is |λo|ωo,xωo,y.
+51
+
+(ii) For δ ∈D the segment from ¯xo to xo(δ) lies in Bo, so Taylor’s theorem with Lagrange
+remainder along it gives
+λoro
+ xo(δ)
+
+= 1
+2(Goδ)⊤λo∇2ϕo(ξ)(Goδ) ≤1
+2δ⊤G⊤
+o KoGoδ.
+Summing over o gives Ψ(δ) ≤1
+2δ⊤Qδ, and the maximum of a quadratic form over a
+ball of radius ρ is ρ2λmax(Q)+. If every ϕo is quadratic and Ko = λo∇2ϕo, Taylor’s
+formula is exact and Ψ = 1
+2δ⊤Qδ.
+(iii) Back-substitution starts from the output Ψ(δ), written as a linear function of the out-
+puts of the last operations, and replaces each output ϕo(xo), with its current multiplier
+ˆλo, by an affine function ˆλoϕo(xo) ≤ao(xo) valid on Io. It ends with an affine function
+Aδ + b of the inputs. Each replacement changes the expression, evaluated at the true
+values of all intermediate quantities, by exactly ao(xo(δ)) −ˆλoϕo(xo(δ)), so that
+Aδ + b = Ψ(δ) +
+X
+o
+
+ao
+ xo(δ)
+
+−ˆλoϕo
+ xo(δ)
+
+for every δ ∈D.
+At δ = 0, where Ψ(0) = 0 and every operand is nominal, the right side is P
+o ℓo(¯xo)
+with
+ℓo(x) = ao(x) −ˆλo
+ ϕo(¯xo) + ∇ϕo(¯xo)⊤(x −¯xo)
+
+,
+an affine function with ℓo ≥ˆλoro on Io. The argument of part (i) applied to each ℓo
+at the corners ¯xo ± ς ◦ωo ∈Io, together with U = maxD(Aδ + b) ≥b, gives the claim.
+□
+Proof of Corollary 18
+With ϕo quadratic and Ko = λoϕ′′o = κo, the quadratic upper bound of Proposition 17(ii)
+is an equality, Ψ(δ) = 1
+2δ⊤Qδ, whose maximum over the ball is 1
+2ρ2λmax(Q) since Q ⪰0.
+Part (i) with ωo = ρ∥go∥gives
+U ≥
+X
+o
+1
+2κoρ2∥go∥2 = 1
+2ρ2 tr Q.
+The Shor relaxation maximizes 1
+2⟨Q, X⟩over X ⪰0 with tr X ≤ρ2; its value is 1
+2ρ2λmax(Q),
+attained at X = ρ2vv⊤for a unit top eigenvector v. Finally, for Q ⪰0,
+λmax(Q) ≤tr Q ≤rank(Q) λmax(Q).
+□
+Proof of Lemma 19
+Formula (54) is the second-order chain rule for a computational graph in reverse form [57].
+Affine maps have no second derivative, and a node v = ϕo(xo) contributes its adjoint times
+its local Hessian contracted with the first derivatives of its operands, which is λoκogog⊤
+o for
+a unary node and λo(go,xg⊤
+o,y + go,yg⊤
+o,x) for a product. For any vectors a, b and t > 0,
+±
+ ab⊤+ ba⊤
+⪯t aa⊤+ t−1bb⊤,
+since the difference is
+ √
+t a ∓b/
+√
+t
+ √
+t a ∓b/
+√
+t
+⊤⪰0.
+Choosing t = ∥go,y∥/∥go,x∥for each product, and dropping the unary terms with λoκo < 0,
+gives H0 ⪯¯H for a positive semidefinite ¯H with 1
+2ρ2 tr ¯H = sop. Then,
+λmax(H0)+ ≤tr(H+
+0 ) =
+max
+0⪯Π⪯I tr(ΠH0) ≤
+max
+0⪯Π⪯I tr(Π ¯H) = tr ¯H.
+□
+52
+
+Appendix B
+Relaxation Details
+This appendix writes out the level-one relaxation of Definition 3 in full, for ball,
+ellipsoid and box token sets, and records the implementation choices on which the
+experiments rest.
+Let Kp ⊆J be the set of perturbed tokens, each with base coordinates uk ∈Rrk,
+and let the fixed tokens have rk = 0. With biases absorbed into the centres, the score
+of key j and the value of key j along c are, respectively,
+sj(u) = s0
+j + (pq
+j)⊤ui + (pk
+j )⊤uj + u⊤
+i Qjuj,
+hj(uj) = h0
+j + g⊤
+j uj,
+(B1)
+with Qj = B⊤
+i MBj, pq
+j = B⊤
+i M ¯zj, pk
+j = B⊤
+j M ⊤¯zi, s0
+j = ¯z⊤
+i M ¯zj and h0
+j = c⊤N ¯zj.
+For j = i the two linear terms act on the same coordinate. The lifted vector is ξ =
+ (uk)k∈Kp, a1, . . . , an
+
+, of dimension nξ = P
+k rk+n, and X is its moment matrix (11),
+of side nξ +1, whose first row is (1, ¯ξ⊤) and whose lower right block Y holds the second
+moments. The scalars τ, t1, . . . , tn and the variables p, q ∈Rn of the pattern cut are
+not lifted.
+For balls and ellipsoids in base coordinates, Uk = {∥u∥≤ρk}, the relaxation
+maximizes
+Φ(X) =
+X
+j∈J
+
+h0
+j ¯aj + g⊤
+j Y [aj, uj]
+
+(B2)
+subject to the following constraints, in which the lifted score is
+¯sj(X) = s0
+j + (pq
+j)⊤¯ui + (pk
+j )⊤¯uj +
+
+Qj, Y [ui, uj]
+
+.
+(R1) ∥¯uk∥≤ρk and tr Y [uk, uk] ≤ρ2
+k for k ∈Kp.
+(R2) slo
+j ≤¯sj(X) ≤shi
+j , tj = ¯sj(X) −τ, tlo
+j ≤tj ≤thi
+j for j ∈J, and τ lo ≤τ ≤τ hi.
+(R3) (¯aj, 1, tj) ∈Kexp, ¯aj ≤etlo
+j + mj(tj −tlo
+j ) with mj = (ethi
+j −etlo
+j )/wj and wj =
+thi
+j −tlo
+j (omitted when wj = 0), alo
+j ≤¯aj ≤ahi
+j , and P
+j ¯aj = 1.
+(R4) Y [aj, aj] ≤(alo
+j + ahi
+j )¯aj −alo
+j ahi
+j .
+(R5) ∥Y [aj, uj]∥≤ρj¯aj and ∥¯uj−Y [aj, uj]∥≤ρj(1−¯aj) for j ∈Kp; P
+j Y [aj, uk] = ¯uk
+for k ∈Kp; P
+j Y [aj, al] = ¯al and Y [aj, al] ≥0 for all j, l.
+(R6) ¯a −ˆa = p −q, p, q ≥0 and P
+j(pj + qj) ≤ϵ. The certified pair is the width pair,
+with ˆa = σ(smid) and ϵ = ∆/2, or, in the experiments, the margin pair when it
+gives the smaller radius. The margin pair is the one-hot pattern of the dominant
+key with the radius 2(n −1)e−γ/(1 + (n −1)e−γ) of the margin bound (23). The
+cut of the margin pair is implied by the attention intervals in (R3), as the proof of
+the first-order gap bound, Theorem 9, shows. On those instances the experiments
+therefore drop the cut in effect, and keeping the width cut instead would never
+give a weaker relaxation.
+(R7) X ∈Snξ+1
++
+and X00 = 1.
+The norm constraints are second-order cones, and the exponential cone constraint is
+¯aj ≥etj. For the query, which is also key i, the product Y [ai, ui] is the product of its
+own weight with its own perturbation, as for every other key.
+53
+
+For a box Uk = {|u| ≤ωk}, with ωk ∈Rrk
++ and inequalities between vectors
+understood componentwise, (R1) and the products with the sets in (R5) become
+|¯uk| ≤ωk,
+Y [uk, uk]ll ≤ω2
+k,l,
+|Y [aj, uj]| ≤ωj ¯aj,
+|¯uj −Y [aj, uj]| ≤ωj(1 −¯aj),
+(B3)
+the second family being the products (ωk,l −uk,l)(ωk,l + uk,l) ≥0. In an ablation
+on synthetic heads, the products of the box constraints of pairs of coordinates, the
+reformulation–linearization constraints on Y [uj, uk], were also added. They did not
+change the order of accuracy. The proof of the second-order bound, Theorem 12,
+for boxes uses only the constraints (B3) and the box variance bound (A25), namely
+g⊤
+j Y [uj, uj]gj ≤ν2
+c,j.
+Keys with negligible attention are pruned. For keys with ahi
+j ≤10−6 the exponential
+cone and secant constraints are removed, while their score, log-attention and attention
+intervals, the definition tj = ¯sj(X) −τ, the interval diagonal and the products with
+the sets are kept. This removes badly scaled cones, with tj of the order of −18, that
+caused the solver to stop short at high temperature. Removing constraints enlarges
+the feasible set, so the certificate remains valid. The proof of the second-order bound,
+Theorem 12, goes through with dj = ¯aj −etj of either sign for a pruned key. The
+unpruned keys still satisfy P
+j dj ≤Dtot = 1 −P
+j alo
+j , because ¯aj ≥alo
+j
+for the
+pruned ones. Since ¯aj and etj ≤ethi
+j both lie in [0, ahi
+j ], a pruned key has |dj| ≤ahi
+j .
+Every value hl(¯ul) lies in the interval [minl hmin
+l
+, maxl hmax
+l
+], of length 2 radc, which
+also contains ¯hσ = P
+l σlhl(¯ul) with σ = σ(t). The pruned keys therefore add at most
+2 radc
+P
+j pruned ahi
+j ≤2n · 10−6 radc to the right side of the second-order bound (39),
+namely to
+KN(χ, D, Dtot) + η radc +1
+2
+X
+j
+ ahi
+j −alo
+j
+
+νc,j.
+The safe dual bound of Proposition 16 is applied to the relaxation as it is passed
+to the solver. The multipliers are the solver’s dual values projected onto the dual
+cones. Multipliers of linear inequalities are clipped at zero, and the scalar part of a
+second-order cone multiplier is raised to the norm of its vector part. An exponential
+cone multiplier is moved to the boundary of the dual cone in the component that
+certifies membership. Since any multipliers in the dual cones give a valid bound, both
+sign conventions of the returned duals are evaluated and the smaller bound is kept.
+The a priori bounds of Proposition 16 are those implied by the relaxation itself. They
+are the ball constraints for the first moments of the base coordinates, the intervals
+for ¯a, τ and t, and p, q ∈[0, ϵ]. For the diagonal of X, each ball block forms a group
+with δl = ρ2
+k and budget one, each box coordinate has δl = ω2
+k,l, each weight has
+δl = (ahi
+j )2 by (R4), and X00 = 1. The matrix term is bounded by the smaller of
+the eigenvalue term nG λ+
+max(diag(δ)1/2Fλ diag(δ)1/2) of the safe bound (46) and the
+entrywise bound P
+l,m |(Fλ)lm|(δlδm)1/2 of the positive semidefinite part. Rounding
+errors in the evaluation of the bound (46), including the eigenvalue computation, are
+covered by adding 64 u times the sum of the absolute values of all its terms, where
+u = 2−53 is the unit roundoff. This allowance is generous for the sizes involved, but
+it is not a proof in the sense of interval arithmetic. A fully rigorous evaluation would
+54
+
+follow VSDP [50]. The same remark applies to the score intervals. Their endpoints are
+computed by the Shor relaxation at the solver’s default tolerance of 10−9 and widened
+by 10−7 max{1, |v|} for an endpoint of value v.
+The score intervals themselves are computed as follows. For a key j̸ = i, the upper
+end shi
+j
+is the value of the Shor relaxation of max{sj(u) : ∥ui∥≤ρi, ∥uj∥≤ρj},
+that is, the maximum of the lifted score over moment matrices of (ui, uj) subject to
+(R1). The lower end is obtained from −sj. Because the score depends on the query
+only through W ⊤
+Q zi and on the key only through W ⊤
+Kzj, the relaxation is solved in
+coordinates of dimension 2dk, a matrix of side 129 on GPT-2, with the same value.
+For j = i the problem has one ball, and the relaxation is exact by the S-lemma. The
+attention intervals then follow in closed form from Lemma 2, namely
+alo
+j =
+
+1 +
+X
+l̸=j
+eshi
+l −slo
+j
+−1
+,
+ahi
+j =
+
+1 +
+X
+l̸=j
+eslo
+l −shi
+j
+−1
+,
+and the definition (14) gives the interval [lse(slo), lse(shi)] of the normalizer and the
+log-attention intervals [log alo
+j , log ahi
+j ]. The log-sum-exp is evaluated in a numerically
+stable way. The exact secant gaps follow from the closed form (24), Dj = etlo
+j ((1 +
+y) log(1+y)−y) with y = (ewj −1)/wj −1. For narrow intervals, this formula subtracts
+nearly equal numbers. It is therefore computed with the standard library functions
+expm1(x) = ex −1 and log1p(x) = log(1 + x), which remain accurate for small x, and
+with a short Taylor series when w is very small.
+A node of the branch-and-bound is the instance with the score intervals of some
+keys restricted. Since a child is a restriction of its parent, its bound is the minimum of
+its parent’s bound and the safe value of the relaxation with the node’s score intervals
+and all controls recomputed from them. Nodes are explored best first. A child is
+discarded when the solver certifies that its relaxation is infeasible or when its bound
+does not exceed the best feasible value. The search stops when the bracket is below
+10−3 of the output’s range of motion or after 24 semidefinite solves. The certificate
+is then the minimum of the first-order certificate and the largest bound of the open
+leaves. Feasible values, which certify the lower ends of all brackets, are obtained by
+local ascent from many starts. The starts are the nominal tokens, the maximizers of
+the support values used by the first-order certificate, and the first moments of the
+relaxation with roundings of its three leading eigenvectors. They also include the first
+moments of every branch-and-bound leaf and 24 random points on the boundaries
+of the token sets. Each ascent runs a limited-memory quasi-Newton method in base
+coordinates, with projection onto the token sets, for at most 2,000 iterations.
+The relaxations of the synthetic experiments are solved through a modelling layer
+with the solver’s default tolerances of 10−9. On GPT-2 they are passed directly to the
+solver’s task interface, with primal and dual feasibility tolerances of 10−6 and a relative
+gap tolerance of 10−8. A unit is re-solved at 10−9 whenever the difference between its
+safe value and the solver’s dual objective exceeds 1% of the gap between the certificate
+and the best feasible value, and the smaller safe value is kept. The exact references on
+synthetic heads are nonconvex programs in the log form of the softmax. They have
+the bilinear scores and the products of weights and values as explicit constraints, the
+55
+
+exponential as a nonlinear constraint handled by spatial branch-and-bound, and all
+controls of Table 1 as variable bounds. They are solved to a relative gap of 10−6 or to
+the time limit, 300 seconds for ρ ≤0.2 and 90 seconds for larger radii, in which case
+only their bounds are used.
+The GPT-2 experiments use the following five prompts, numbered from zero as in
+Section 7.
+0. The small dog ran across the green field to find the red ball that the children had
+thrown.
+1. Every morning the baker opens the shop at six, and the smell of fresh bread fills
+the quiet street.
+2. When the train arrived late, the passengers waited on the cold platform and talked
+about the weather.
+3. Anna wrote a long letter to her brother, and then she walked to the post office to
+send it.
+4. The river flows past the village, under the stone bridge, and into the lake where
+the boats are kept.
+56

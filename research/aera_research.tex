@@ -1,0 +1,649 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,tabularx,longtable,multirow}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=green!40!black,urlcolor=blue!60!black]{hyperref}
+\usepackage[capitalise]{cleveref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+
+\setlength{\emergencystretch}{3em}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\abs}[1]{\left\lvert #1 \right\rvert}
+\newcommand{\AERA}{\textsc{Aera}}
+\newcommand{\cert}{\mathrm{cert}}
+\newcommand{\status}[1]{\textcolor{orange!70!black}{\textbf{[#1]}}}
+
+\input{results_macros}
+
+\title{\AERA: Adaptive Error-certified Refinement Attention\\[4pt]
+\large Research dossier: observations, gaps, a certified attention mechanism, and a DFUC\,2022 evaluation protocol}
+\author{%
+\begin{tabular}{c}
+Capstone Project Code: \textbf{27W18804UH02}\\[8pt]
+\begin{tabular}{ccc}
+M.\ Chethan Krishna & R.\ Phanindra Sanjay & S.\ Gopi Adithya Vardhan Reddy\\
+23BAI0093 & 23BCE2262 & 23BAI0122
+\end{tabular}
+\end{tabular}}
+\date{2 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We want attention that matches exact softmax attention in accuracy while doing much less work, and that can \emph{prove} it.
+This dossier surveys 58 papers on efficient, sparse, compensated, hierarchical and certified attention, and on diabetic foot ulcer (DFU) segmentation.
+It records what each family does well and where it fails, and identifies the gaps that are still open as of December 2026.
+Our main observation is that the \emph{estimators} used to approximate skipped attention blocks are already well developed: zero-order centroid compensation, first-order dipole terms, and second-order multipole terms all exist (PISA, SVG-EAR, MuSe).
+What is missing is \emph{sound, cheap, per-query certification}.
+Existing deterministic certificates need every attention score.
+Existing cheap certificates are probabilistic.
+The bounds in compensation papers carry an $e^{\eta}$ factor that makes them loose by orders of magnitude.
+
+We propose \AERA, built on four results:
+(i) an \emph{exponential sandwich lemma} that brackets a block's partition function using only its score variance and a range bound, and is asymptotically sharp;
+(ii) range bounds computed from \emph{block summaries alone}, so certification never touches individual keys;
+(iii) a selection-independent surrogate certificate under which one-shot greedy refinement is \emph{exactly optimal}, with an exact fallback that makes the output provably within a user tolerance $\tau$ of exact attention on \emph{every} input;
+(iv) propagation of the per-token certificate through a CNN decoder to a \emph{certified pixel-agreement} map.
+
+Synthetic sanity experiments (\TOneTrials{} random blocks, plus full attention on three data families) found \emph{zero} certificate violations.
+For blocks with score spread $\eta\in[1,2)$, the sandwich certificate is within \SandTightZHi{}$\times$ (denominator) and \SandTightNHi{}$\times$ (numerator) of the true error.
+In the same regime, the Taylor-remainder bound used in prior work is \TaylorZeroTightHi{}$\times$ loose.
+At an equal block budget on image-like data, the Taylor-2 estimator is \EBGainZeroImage{}$\times$ more accurate than zero-order compensation and \EBGainTopkImage{}$\times$ more accurate than top-$k$ dropping.
+Key blocks that straddle a region boundary are refined \MixedRefined{} of the time, against \PureRefined{} for homogeneous blocks ($\tau_{\mathrm{rel}}=0.1$), so the refinement map is a boundary map.
+
+We are equally explicit about the limits.
+A recent hardness result rules out uniform sub-quadratic guarantees, so \AERA{} is instance-adaptive.
+On unstructured keys it falls back to near-exact cost.
+On untrained synthetic image features it still reads \ImgQKMTauHi{}--\ImgQKMTauLo{} of the query--key products.
+This motivates \emph{certificate-aware training}, the component we expect to matter most on real data; it is still untested.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Motivation and an honest problem statement}
+%=====================================================================
+\paragraph{Goal.}
+Design a general-purpose attention operator (vision, language, other modalities) that
+\begin{enumerate}[nosep]
+\item reproduces exact softmax attention up to a tolerance the user chooses;
+\item spends computation only where it is needed, adaptively per query;
+\item comes with mathematical guarantees that are \emph{checked at run time}, not only argued on average;
+\item is demonstrated on a clinically meaningful task: segmentation of diabetic foot ulcers in the DFUC\,2022 dataset~\cite{kendrick2022translating,kendrick2023dfuc2022,yap2024dfuc_media}.
+\end{enumerate}
+
+\paragraph{What ``no hallucination'' can and cannot mean.}
+An attention approximation cannot fix errors that the exact model makes.
+If the exact model mislabels a pixel or hallucinates a fact, a perfect approximation reproduces it.
+The defensible promise is narrower and checkable:
+\begin{quote}
+\emph{No error introduced by the approximation exceeds $\tau$. Wherever that bound is enough to fix the decision, the approximate model's decision is provably identical to the exact model's.}
+\end{quote}
+Sparse methods that drop keys break this promise silently, especially when the dropped evidence was needed.
+\AERA{} is designed so that it can only fail loudly: it either certifies, or it computes exactly.
+
+\paragraph{Contributions of this dossier.}
+\begin{enumerate}[nosep]
+\item A structured review of 58 papers (\cref{sec:taxonomy,sec:observations}) and a gap analysis (\cref{sec:gaps}).
+\item The \AERA{} formulation with full proofs (\cref{sec:aera}).
+\item A numerical sanity study of every bound (\cref{sec:sanity}).
+\item An experimental protocol for DFUC\,2022 and for domain-independent evaluation (\cref{sec:protocol}).
+\item A claims checklist against the closest prior work (\cref{sec:claims}) and a risk register (\cref{sec:risks}).
+\end{enumerate}
+
+%=====================================================================
+\section{Background}
+%=====================================================================
+For a query $q\in\R^d$, keys $k_1,\dots,k_n\in\R^d$ and values $v_1,\dots,v_n\in\R^{d_v}$, exact attention is
+\begin{equation}
+o^\star(q)=\frac{\sum_{j} e^{z_j}v_j}{\sum_j e^{z_j}}=\frac{N}{Z},\qquad z_j=s\,q^\top k_j,\quad s=1/\sqrt d.
+\end{equation}
+Exact self-attention over $n$ tokens costs $\Theta(n^2 d)$ arithmetic.
+FlashAttention~\cite{dao2022flashattention,dao2023flashattention2,shah2024flashattention3} removes the $\Theta(n^2)$ memory traffic but not the arithmetic.
+Three cost measures must be kept apart:
+(a) \emph{query--key evaluations} (QK-evals), the count of $q^\top k$ products;
+(b) FLOPs, which include summaries, routing and bookkeeping;
+(c) wall-clock latency, dominated by memory traffic and kernel quality.
+An algorithm can win on (a) and lose on (c).
+Every claim in this project states which measure it refers to.
+
+\paragraph{The hardness wall.}
+Alman and Song~\cite{alman2023bounded} showed that sub-quadratic attention is possible only when entries are bounded.
+\citet{haverbeck2026hard} proved more recently that \emph{no truly sub-quadratic algorithm achieves any nontrivial additive or relative approximation uniformly over all inputs}, even after polynomial preprocessing of the KV cache.
+Any method that promises both a guarantee and speed must therefore be \emph{instance-adaptive}: fast on structured inputs, and exact (slow) on adversarial ones.
+\AERA{} is designed for exactly this regime.
+
+%=====================================================================
+\section{Taxonomy of efficient attention}\label{sec:taxonomy}
+%=====================================================================
+\Cref{tab:taxonomy} summarises the families.
+The column that matters most for us is the last one: whether a guarantee is \emph{checked per query at run time without scoring every key}.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Families of efficient attention and the kind of guarantee they offer. ``det-all'': deterministic but requires all $n$ scores. ``prob'': holds with probability $1-\delta$. ``spec'': norm bound on the whole attention matrix (offline). ``avg'': average or MSE bound under assumptions.}
+\label{tab:taxonomy}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}lXll@{}}
+\toprule
+Family & Representative work & Treatment of skipped keys & Run-time certificate?\\
+\midrule
+Exact, IO-aware & FlashAttention 1/2/3~\cite{dao2022flashattention,dao2023flashattention2,shah2024flashattention3} & none skipped & n/a (exact)\\
+Kernel / low-rank & Performer, Linformer, Nyströmformer~\cite{choromanski2021performer,wang2020linformer,xiong2021nystromformer} & global approximation & no\\
+Sparse + low-rank & Scatterbrain~\cite{chen2021scatterbrain}, FMMformer~\cite{nguyen2021fmmformer} & low-rank residual & no (variance only)\\
+Fixed / routed sparse & Reformer, Routing, Swin, BiFormer~\cite{kitaev2020reformer,roy2021routing,liu2021swin,zhu2023biformer} & dropped & no\\
+Query-aware block sparse & Quest, MoBA, NSA, SpargeAttn, XAttention, MInference~\cite{tang2024quest,lu2025moba,yuan2025nsa,zhang2025sparge,xu2025xattention,jiang2024minference} & dropped & no\\
+Top-$p$ & Twilight, Double-P~\cite{lin2025twilight,ni2026doublep} & dropped (mass $\le 1-p$) & needs mass (det-all) or estimate\\
+Compensated sparse & PISA, SPLA, SVG-EAR, PASA~\cite{li2026pisa,wang2026spla,zhou2026svgear,zhang2026ridewave} & centroid / Taylor / linear & no (offline or avg bound)\\
+Hierarchical / multipole & H-Transformer-1D, FMA, MuSe~\cite{zhu2021htransformer,kang2023fma,mitchell2025muse} & coarse multipole & no\\
+Provable sampling & KDEformer, HyperAttention, WildCat, Support Basis~\cite{zandieh2023kdeformer,han2024hyperattention,schroder2026wildcat,aliakbarpour2025supportbasis} & sampled / polynomial & spec (offline)\\
+Certified sparse & vAttention~\cite{desai2025vattention}, Perturbed Retrieval~\cite{li2026certifiedsparse} & sampled & prob\\
+Certified top-$k$ & Top-$k$ TV theory~\cite{tzachristas2025topktv} & dropped & det-all\\
+\midrule
+\textbf{\AERA{} (this work)} & --- & 2nd-order summary & \textbf{det, summaries only}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%=====================================================================
+\section{Observations from the literature}\label{sec:observations}
+%=====================================================================
+\paragraph{O1: compensating beats dropping.}
+PISA~\cite{li2026pisa} replaces ``keep-or-drop'' with ``exact-or-approximate''.
+It approximates unselected blocks with a block-wise zero-order and a global first-order Taylor expansion and reports $1.91\times$--$2.57\times$ speed-ups on video diffusion transformers without quality loss.
+SVG-EAR~\cite{zhou2026svgear} compensates with cluster centroids after semantic clustering.
+Double-P~\cite{ni2026doublep} estimates top-$p$ mass from size-weighted centroids, and MuSe~\cite{mitchell2025muse} uses monopole summaries plus exact retrieval.
+Our sanity study (\cref{sec:sanity}) reproduces the pattern: at the same budget, compensation reduces error by more than an order of magnitude compared with dropping.
+
+\paragraph{O2: higher-order block expansions already exist.}
+PISA's Theorem~C.1 is stated for a block-wise first-order numerator (its $H_j$, our $C_b$).
+MuSe's Appendix~B derives a dipole correction with within-cluster $\mathrm{Cov}(v,k)$ and a second-order term $\tfrac12\tilde q^\top\mathrm{Skew}(v,k,k)\tilde q$.
+SPLA~\cite{wang2026spla} uses a second-order Taylor metric for \emph{selection}.
+\emph{An expansion alone is therefore not a novel contribution.}
+
+\paragraph{O3: selection is not driven by a sound bound.}
+Blocks are selected by approximate score (PISA, Quest, MoBA, BiFormer), by an \emph{estimated} compensation error from a probe that uses the cluster mean as a stand-in for individual queries (SVG-EAR), or by centroid-estimated mass (Double-P).
+None of these signals is an upper bound on the error the skipped block causes.
+
+\paragraph{O4: existing deterministic certificates read every key.}
+Top-$k$ TV theory~\cite{tzachristas2025topktv} gives exact, elegant identities: the TV distance equals the discarded tail mass, and the output error equals TV times the head--tail mean gap.
+Its certificates, however, need the ordered logits, i.e.\ all $n$ scores.
+The deterministic 4-bit variant in~\cite{li2026certifiedsparse} ``reads every key''.
+
+\paragraph{O5: cheap certificates are probabilistic.}
+vAttention~\cite{desai2025vattention} and Perturbed Retrieval~\cite{li2026certifiedsparse} give $(\varepsilon,\delta)$ guarantees.
+They are practical and well engineered, but per-query failures happen with probability $\delta$.
+Across $L$ layers and $n$ queries, a union bound forces $\delta$ to be tiny.
+vAttention also relaxes its guarantee in practice to the denominator only.
+
+\paragraph{O6: bounds in compensation papers are loose because of $e^{\eta}$.}
+PISA's analysis uses $0\le e^x-1-x\le\tfrac12 e^{\eta}x^2$.
+The factor $e^\eta$ grows exactly in the regime that matters, large spread.
+On our synthetic suite this bound is \TightTaylorZeroZ{}$\times$ looser than the true error in median.
+Binned by spread, it is \TaylorZeroTightHi{}$\times$ loose for $\eta\in[1,2)$ and \TaylorZeroTightVHi{}$\times$ for $\eta\in[2,4)$ (\cref{tab:t1,tab:t1bins}).
+
+\paragraph{O7: no end-to-end guarantee.}
+We found no work that carries a per-layer attention approximation error through to the \emph{task output}, for example ``this pixel's class is provably the same as under exact attention''.
+Verification work~\cite{shi2020robustness,ataei2026conic} propagates bounds through attention, but for input perturbations of the exact model.
+\citet{ataei2026conic} shows that certification over a \emph{varying} query is NP-hard over boxes, while a \emph{fixed} query is tractable, which supports per-query certificates.
+
+\paragraph{O8: training-free retrofits vs.\ trained sparsity.}
+Compensated and certified methods are training-free retrofits of pretrained models.
+Trained sparse methods (NSA~\cite{yuan2025nsa}, MoBA~\cite{lu2025moba}, SPLA) do not certify.
+No method shapes the learned representation so that its certificates become \emph{tight}.
+
+\paragraph{O9: vision and medical imaging.}
+Medical segmentation papers with attention use channel or spatial gating (SE, CBAM, ECA, Attention U-Net~\cite{hu2018se,woo2018cbam,wang2020eca,oktay2018attentionunet}) or routed sparse attention (BRAU-Net++~\cite{lan2024braunetpp}), with no guarantees.
+Natural-image features are spatially smooth inside homogeneous regions such as skin and background, so spatial blocks have small spread there, and spread concentrates at object boundaries.
+The certificate map is therefore a candidate \emph{interpretable by-product}: it shows where the model needed full attention.
+Our synthetic test supports this at the level of key blocks: blocks that straddle a boundary are refined \MixedRefined{} of the time, against \PureRefined{} for homogeneous blocks (\cref{sec:sanity}).
+It does \emph{not} support it at the level of queries: queries on the lesion boundary need about the same number of refinements as other queries.
+
+\paragraph{O10: DFUC\,2022 facts.}
+DFUC\,2022 has 2000 labelled training images and 2000 test images, all $640\times480$; test masks are held by the organisers.
+Lesions cover 0.04\%--35.04\% of the image.
+Ranking is by mean image-level Dice, and the challenge also reports Jaccard, false-positive and false-negative error.
+The winner, HarDNet-DFUS~\cite{liao2022hardnetdfus}, reached Dice 0.7287.
+It trained at $512\times512$ (zero-padded to square, multi-scale 384--640) for 300 epochs, about 15\,h.
+The post-challenge analysis is~\cite{yap2024dfuc_media}.
+
+%=====================================================================
+\section{Gap analysis}\label{sec:gaps}
+%=====================================================================
+\begin{table}[!htbp]
+\centering\small
+\caption{Open gaps and how \AERA{} addresses them.}
+\label{tab:gaps}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}p{3.6cm}XX@{}}
+\toprule
+Gap & Evidence & \AERA{} response\\
+\midrule
+G1 Sound, cheap, per-query certificate & O3--O5: sound certificates need all scores or are probabilistic & Sandwich lemma + summary-only range bounds (\cref{lem:sandwich,lem:range,thm:block})\\
+G2 Tight bounds & O6: $e^\eta$ factor, \TaylorZeroTightHi{}$\times$ loose at $\eta\in[1,2)$ & Sandwich interval, asymptotically sharp, with a minimax estimator (\cref{prop:sharp,cor:minimax})\\
+G3 Certificate-driven selection with optimality & O3 & Modular surrogate, so greedy is exactly optimal; tiles share sets at no loss (\cref{thm:select,cor:tile})\\
+G4 Soundness on every input & hardness~\cite{haverbeck2026hard} & Exact fallback: within $\tau$ always, adaptive cost (\cref{thm:sound})\\
+G5 End-to-end decisions & O7 & Certified pixel agreement via IBP (\cref{thm:pixel})\\
+G6 Representations that certify cheaply & O8 & Certificate-aware training (\cref{sec:training})\\
+G7 Interpretability in medical imaging & O9 & Certificate and refinement maps as clinical overlays\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%=====================================================================
+\section{\AERA: formulation and theory}\label{sec:aera}
+%=====================================================================
+\subsection{Setting and block summaries}
+Fix a reference value $\mu\in\R^{d_v}$ (the mean value over the context) and write $u_j=v_j-\mu$.
+Since $o^\star=\mu+\sum_j p_ju_j$, we certify the centred output $o=N/Z$ with $N=\sum_j e^{z_j}u_j$.
+Partition the keys into $B$ blocks $\mathcal B_1,\dots,\mathcal B_B$ of size $m$.
+In vision a block is a spatial window, in sequences a contiguous chunk; clusters are also allowed.
+For each block $b$ store:
+\begin{align*}
+c_b&=\tfrac1m\textstyle\sum_{j\in b}k_j, & \Delta_j&=k_j-c_b, & S_b&=\textstyle\sum_{j\in b}\Delta_j\Delta_j^\top,\\
+\bar u_b&=\tfrac1m\textstyle\sum_{j\in b}u_j, & w_j&=u_j-\bar u_b, & C_b&=\textstyle\sum_{j\in b}\Delta_jw_j^\top,\\
+\omega_b&=\max_{j\in b}\norm{w_j}, & U_\infty&=\max_j\norm{u_j}, & &\text{range descriptors (\cref{lem:range}).}
+\end{align*}
+In practice $S_b$ and $C_b$ are stored at rank $r$ (we use $r\in\{4,8\}$), together with the first discarded eigenvalue or singular value, so that truncation is \emph{also} certified.
+For one query, define $a_b=s\,q^\top c_b$ and $x_j=s\,q^\top\Delta_j$, so that $\sum_{j\in b}x_j=0$.
+Then
+\begin{equation}
+Z_b=e^{a_b}\sum_{j\in b}e^{x_j},\qquad N_b=e^{a_b}\sum_{j\in b}e^{x_j}(\bar u_b+w_j).
+\end{equation}
+Write $Q_b=\sum_{j\in b}x_j^2=s^2q^\top S_bq$ and let $\eta_b\ge\max_{j\in b}\abs{x_j}$ be a range bound.
+
+\subsection{The exponential sandwich}
+\begin{lemma}[Exponential sandwich]\label{lem:sandwich}
+Let $\varphi(t)=(e^t-1-t)/t^2$ for $t\neq0$ and $\varphi(0)=\tfrac12$.
+Then $\varphi(t)=\int_0^1(1-\theta)e^{\theta t}\,d\theta$, so $\varphi$ is positive, strictly increasing and convex on $\R$.
+Consequently, for every $\abs{x}\le\eta$,
+\begin{equation}
+\varphi(-\eta)\,x^2\;\le\;e^x-1-x\;\le\;\varphi(\eta)\,x^2 .
+\end{equation}
+\end{lemma}
+\begin{proof}
+Taylor's formula with integral remainder gives $e^t-1-t=t^2\int_0^1(1-\theta)e^{\theta t}d\theta$.
+Differentiating under the integral, $\varphi'(t)=\int_0^1(1-\theta)\theta e^{\theta t}d\theta>0$ and $\varphi''(t)=\int_0^1(1-\theta)\theta^2e^{\theta t}d\theta>0$.
+Since $\varphi$ is monotone, $\varphi(-\eta)\le\varphi(x)\le\varphi(\eta)$ for $\abs{x}\le\eta$; multiply by $x^2\ge0$.
+\end{proof}
+\begin{remark}
+The upper half is Bennett's classical moment-generating-function step~\cite{bennett1962}.
+What is new here is using \emph{both} halves on a centred block to obtain a two-sided, summary-computable interval for the block partition function, and then certifying the \emph{Taylor-2} estimator with it.
+For small $\eta$ the half-width $(\varphi(\eta)-\tfrac12)Q\approx\tfrac{\eta}{6}Q$ matches the leading Taylor-3 term, but it grows like $e^\eta/\eta^2$ rather than $\eta e^\eta$.
+Against PISA's $\tfrac12e^\eta Q$ the gain is $\approx 3/\eta$ for small $\eta$ and $\approx\eta^2/2$ for large $\eta$.
+\end{remark}
+
+\subsection{Range bounds from summaries only}
+\begin{lemma}[Summary-only range bounds]\label{lem:range}
+For each block, store the ball radius $\rho_b=\max_j\norm{\Delta_j}$, the box $\beta_{b,i}=\max_j\abs{\Delta_{j,i}}$, and, for an orthonormal $U_b\in\R^{d\times r}$, the principal-box half-widths $A_{b,k}=\max_j\abs{(U_b^\top\Delta_j)_k}$ and the residual radius $\rho^\perp_b=\max_j\norm{(I-U_bU_b^\top)\Delta_j}$. Then for every $j\in b$,
+\begin{equation}
+\abs{x_j}\le\eta_b(q):=s\cdot\min\Bigl\{\norm{q}\rho_b,\ \sum_i\abs{q_i}\beta_{b,i},\ \sum_k\abs{(U_b^\top q)_k}A_{b,k}+\norm{(I-U_bU_b^\top)q}\rho_b^\perp\Bigr\}.
+\end{equation}
+Computing $\eta_b(q)$ costs $O(rd)$ per block and never touches individual keys.
+\end{lemma}
+\begin{proof}
+Use Cauchy--Schwarz for the ball, Hölder ($\ell_1$--$\ell_\infty$) for the box, and for the third bound split $\Delta_j=U_b\alpha_j+\rho_j$ with $\rho_j\perp\mathrm{range}(U_b)$, so that $q^\top\rho_j=((I-U_bU_b^\top)q)^\top\rho_j$.
+\end{proof}
+
+\subsection{Certified block estimates}
+\begin{theorem}[Certified block interval and estimates]\label{thm:block}
+Let $Q_b\in[Q_b^{\mathrm{lo}},Q_b^{\mathrm{hi}}]$, with equality when $S_b$ is stored exactly; for a rank-$r$ store, $Q_b^{\mathrm{lo}}=s^2q^\top S_b^{(r)}q$ and $Q_b^{\mathrm{hi}}=Q_b^{\mathrm{lo}}+s^2\lambda_{b,r+1}\norm{q}^2$.
+Let
+\[
+\underline z_b=m+\varphi(-\eta_b)\,Q_b^{\mathrm{lo}},\qquad \overline z_b=m+\varphi(\eta_b)\,Q_b^{\mathrm{hi}} .
+\]
+Then $e^{-a_b}Z_b\in[\underline z_b,\overline z_b]$.
+For \emph{any} estimate $\hat z_b\in[\underline z_b,\overline z_b]$, set $\hat n_b=\bar u_b\,\hat z_b+s\,\widehat C_b^{\!\top}q$ and
+\begin{align}
+\varepsilon^Z_b&=\max\{\overline z_b-\hat z_b,\ \hat z_b-\underline z_b\},\\
+\varepsilon^N_b&=\norm{\bar u_b}\,\varepsilon^Z_b+\varphi(\eta_b)\,\omega_b\,Q_b^{\mathrm{hi}}+s\,\sigma_{b,r+1}\norm{q},
+\end{align}
+where $\sigma_{b,r+1}$ is the first discarded singular value of $C_b$.
+Then
+\begin{equation}
+\abs{Z_b-e^{a_b}\hat z_b}\le e^{a_b}\varepsilon^Z_b,\qquad \norm{N_b-e^{a_b}\hat n_b}\le e^{a_b}\varepsilon^N_b,\qquad Z_b\ge \ell_b:=e^{a_b}\,\underline z_b .
+\end{equation}
+Two estimates are of interest:
+\begin{itemize}[nosep]
+\item \textbf{\AERA-M} (midpoint): $\hat z_b=\tfrac12(\underline z_b+\overline z_b)$, the smallest possible radius;
+\item \textbf{\AERA-T} (Taylor-2): $\hat z_b=m+\tfrac12Q^{\mathrm{lo}}_b$, which lies in the interval because $\varphi(-\eta)\le\tfrac12\le\varphi(\eta)$ and has the best typical accuracy.
+\end{itemize}
+\end{theorem}
+\begin{proof}
+Because $\sum_jx_j=0$, \cref{lem:sandwich} gives $\sum_je^{x_j}=m+\sum_j\varphi(x_j)x_j^2\in[m+\varphi(-\eta_b)Q_b,\ m+\varphi(\eta_b)Q_b]\subseteq[\underline z_b,\overline z_b]$.
+The distance from any point of the interval to $e^{-a_b}Z_b$ is at most the larger distance to an endpoint.
+For the numerator, $\sum_je^{x_j}w_j=\sum_jx_jw_j+\sum_j(e^{x_j}-1-x_j)w_j=s\,C_b^\top q+\sum_j\varphi(x_j)x_j^2w_j$, using $\sum_jw_j=0$.
+The last sum has norm at most $\varphi(\eta_b)\omega_bQ_b$ because $0<\varphi(x_j)\le\varphi(\eta_b)$.
+Finally, $\norm{(C_b-\widehat C_b)^\top q}\le\sigma_{b,r+1}\norm q$.
+Collecting terms, $N_b e^{-a_b}-\hat n_b=\bar u_b(\sum_je^{x_j}-\hat z_b)+s(C_b-\widehat C_b)^\top q+\sum_j\varphi(x_j)x_j^2w_j$, and the triangle inequality gives the claim.
+\end{proof}
+
+\begin{proposition}[Asymptotic sharpness]\label{prop:sharp}
+For a centred block write $\rho(x)=(\sum_je^{x_j}-m)/Q$, so \cref{lem:sandwich} gives $\rho\in[\varphi(-\eta),\varphi(\eta)]$ whenever $\max_j\abs{x_j}\le\eta$.
+For every $\eta>0$ and integer $k\ge1$ there are centred blocks with $\max_j\abs{x_j}=\eta$ and $Q\to k\eta^2$ such that $\rho\to\varphi(\eta)$ (respectively $\rho\to\varphi(-\eta)$) as $m\to\infty$.
+\end{proposition}
+\begin{proof}
+Take $k$ entries equal to $\eta$ and $m-k$ entries equal to $-\epsilon$, where $\epsilon=k\eta/(m-k)$, so that $\sum_jx_j=0$ and $\max_j\abs{x_j}=\eta$ for $m\ge2k$.
+Then $Q=k\eta^2+(m-k)\epsilon^2\to k\eta^2$.
+Since $\sum_j x_j=0$, $\sum_je^{x_j}-m=\sum_j(e^{x_j}-1-x_j)=k\,\eta^2\varphi(\eta)+(m-k)\epsilon^2\varphi(-\epsilon)$, and the second term is $O(1/m)$.
+Hence $\rho\to\varphi(\eta)$.
+For the lower endpoint, use $k$ entries equal to $-\eta$ and $m-k$ entries equal to $+\epsilon$.
+\end{proof}
+\begin{corollary}[Minimax optimality of \AERA-M]\label{cor:minimax}
+Consider estimators that see only $(m,Q,\eta)$ of a centred block.
+Up to vanishing terms as $m\to\infty$, the interval of \cref{thm:block} cannot be shrunk, and its midpoint minimises the worst-case error $\sup\abs{\sum_je^{x_j}-\hat z}$.
+\end{corollary}
+\begin{proof}
+By \cref{prop:sharp} both endpoints are approached by admissible blocks, so any $\hat z$ has worst-case error at least $\max\{\overline z-\hat z,\hat z-\underline z\}-o(1)$.
+This is minimised at the midpoint.
+\end{proof}
+So, given only $(m,Q,\eta)$, neither the certificate nor the minimax estimator can be improved.
+Further gains must come from a tighter $\eta$ or from storing more moments (\cref{sec:improve}).
+The two modes trade off differently.
+\AERA-M certifies with the fewest refinements.
+\AERA-T is usually much more accurate than its certificate says, but because its radius is larger it refines somewhat more.
+
+\subsection{Output certificate, optimal selection, soundness}
+Let $E\subseteq[B]$ be the set of blocks computed exactly and $A=[B]\setminus E$.
+Define
+\begin{equation}
+\widehat Z=\sum_{b\in E}Z_b+\sum_{b\in A}e^{a_b}\hat z_b,\qquad \widehat N=\sum_{b\in E}N_b+\sum_{b\in A}e^{a_b}\hat n_b,\qquad \hat o=\widehat N/\widehat Z .
+\end{equation}
+
+\begin{theorem}[Output certificate]\label{thm:out}
+With $E_Z=\sum_{b\in A}e^{a_b}\varepsilon^Z_b$ and $E_N=\sum_{b\in A}e^{a_b}\varepsilon^N_b$,
+\begin{equation}
+\norm{\hat o-o}\le\cert(E):=\frac{E_N+U_\infty E_Z}{\widehat Z}.
+\end{equation}
+\end{theorem}
+\begin{proof}
+$\hat o-o=(\widehat N-N)/\widehat Z+o\,(Z-\widehat Z)/\widehat Z$.
+The exact centred output $o$ is a convex combination of the $u_j$, so $\norm o\le U_\infty$.
+Apply \cref{thm:block} blockwise.
+Note that $\widehat Z>0$ because $\hat z_b\ge\underline z_b\ge m$.
+\end{proof}
+
+\begin{theorem}[One-shot optimal refinement]\label{thm:select}
+Let $g_b=e^{a_b}(\varepsilon^N_b+U_\infty\varepsilon^Z_b)$ and $D_0=\sum_b\ell_b$.
+For every $E$, $\widehat Z(E)\ge D_0$, hence
+\begin{equation}
+\cert(E)\le\Psi(E):=\frac{1}{D_0}\sum_{b\notin E}g_b .
+\end{equation}
+$\Psi$ is modular and does not depend on any exact computation.
+Among sets with $\abs E=R$, those containing the $R$ largest $g_b$ minimise $\Psi$, and the smallest $R$ with $\Psi\le\tau$ is found by one sort.
+With unequal block costs $\kappa_b$ (multilevel blocks), minimising $\Psi$ under a budget is a knapsack problem; greedy by $g_b/\kappa_b$ is optimal for the fractional relaxation and, with the best-single-item rule, a $\tfrac12$-approximation.
+\end{theorem}
+\begin{proof}
+For $b\in E$, $Z_b\ge\ell_b$ by \cref{thm:block}.
+For $b\in A$, $e^{a_b}\hat z_b\ge\ell_b$ because $\hat z_b\ge\underline z_b$.
+Summing gives $\widehat Z\ge D_0$.
+The numerator of $\cert(E)$ equals $\sum_{b\notin E}g_b$.
+Modularity makes the top-$R$ choice optimal by an exchange argument.
+The knapsack statements are standard.
+\end{proof}
+
+\begin{corollary}[Tile sharing is free]\label{cor:tile}
+$\Psi_q(E)$ is non-increasing in $E$ for every query $q$.
+If each query $q$ in a tile needs $E_q$ with $\Psi_q(E_q)\le\tau$, then the shared set $E=\bigcup_qE_q$ certifies every query in the tile.
+Hardware-friendly tile sharing therefore never invalidates a certificate; it only spends extra compute.
+\end{corollary}
+
+\begin{theorem}[Soundness with fallback]\label{thm:sound}
+Algorithm~\ref{alg:aera} with tolerance $\tau$ and budget $R_{\max}$ returns $\tilde o$ with $\norm{\tilde o-o^\star}\le\tau$ for \emph{every} input.
+Its cost per query is $O(B\,r\,(d+d_v))$ for the coarse pass and $O(R\,m\,(d+d_v))$ for refinement, where $R\le R_{\max}$; otherwise it costs exact attention.
+\end{theorem}
+\begin{proof}
+If the sorted surrogate reaches $\tau$ within $R_{\max}$ blocks, \cref{thm:out,thm:select} give $\norm{\hat o-o}\le\cert\le\Psi\le\tau$.
+Otherwise the output is exact.
+\end{proof}
+
+\begin{proposition}[When certification is free]\label{prop:free}
+If every block satisfies $\eta_b^2\bigl[2U_\infty(\varphi(\eta_b)-\tfrac12)+\varphi(\eta_b)\,\omega_b\bigr]\le\tau$ (exact $S_b$, $C_b$), then $\Psi(\emptyset)\le\tau$: no key needs to be read individually.
+\end{proposition}
+\begin{proof}
+$Q_b\le m\eta_b^2$, $\norm{\bar u_b}\le U_\infty$, and $\tfrac12-\varphi(-\eta)\le\varphi(\eta)-\tfrac12$ by convexity of $\varphi$; hence $g_b\le e^{a_b}m\eta_b^2[\dots]$ and $D_0\ge\sum_be^{a_b}m$.
+\end{proof}
+\Cref{prop:free} makes the cost driver explicit: \emph{the score spread $\eta_b$ inside a block, weighted by the value spread $\omega_b$}.
+This is the quantity certificate-aware training should shrink (\cref{sec:training}).
+
+\begin{algorithm}[t]
+\caption{\AERA{} for one query (vectorised over queries in practice)}\label{alg:aera}
+\begin{algorithmic}[1]
+\Require query $q$; block summaries $\{c_b,S_b^{(r)},\lambda_{b,r+1},\bar u_b,\widehat C_b,\sigma_{b,r+1},\omega_b,\rho_b,\beta_b,A_b,\rho^\perp_b\}$; $U_\infty$, $\mu$; tolerance $\tau$; budget $R_{\max}$
+\State $a_b\gets s\,q^\top c_b$; \ $\eta_b\gets$ \cref{lem:range}; \ $Q_b^{\mathrm{lo}},Q_b^{\mathrm{hi}}$; \ $[\underline z_b,\overline z_b]$
+\State $\hat z_b\gets$ midpoint (\AERA-M) or $m+\tfrac12Q^{\mathrm{lo}}_b$ (\AERA-T); \ $\hat n_b,\varepsilon^Z_b,\varepsilon^N_b,\ell_b$ \Comment{$O(Br(d+d_v))$}
+\State $g_b\gets e^{a_b}(\varepsilon^N_b+U_\infty\varepsilon^Z_b)$; \ $D_0\gets\sum_b\ell_b$ \Comment{log-sum-exp shifted}
+\State sort $g$ decreasingly; $R\gets\min\{R:\ \sum_{\text{tail after }R}g\le\tau D_0\}$
+\If{$R>R_{\max}$} \Return exact attention $o^\star(q)$ \Comment{\cref{thm:sound}: fallback}
+\EndIf
+\State $E\gets$ indices of the $R$ largest $g_b$; compute $Z_b,N_b$ exactly for $b\in E$ \Comment{$O(Rm(d+d_v))$}
+\State $\hat o\gets\widehat N/\widehat Z$; \ $\cert\gets(E_N+U_\infty E_Z)/\widehat Z$ \Comment{a posteriori, $\le\Psi\le\tau$}
+\State \Return $\mu+\hat o$, $\cert$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{From tokens to decisions: certified pixel agreement}
+\begin{theorem}[Certified pixel agreement]\label{thm:pixel}
+Let a segmentation network compute $h=x+W_o\,o$ at its attention layer (one head shown; heads concatenate), followed by a decoder $G$ made of convolutions, normalisation in inference mode, ReLU-type activations and upsampling, producing per-pixel logits $y_p$.
+If every token $t$ satisfies $\norm{\hat o_t-o_t}\le\tau_t$, then the exact feature satisfies $\abs{h_{t,i}-\hat h_{t,i}}\le\norm{(W_o)_{i,:}}_2\tau_t$ for every channel $i$.
+Interval bound propagation~\cite{gowal2018ibp} of this box through $G$ yields intervals $[y_p^{\mathrm{lo}},y_p^{\mathrm{hi}}]\ni y_p^\star$, where $y^\star$ is the exact-attention logit.
+If $0\notin[y^{\mathrm{lo}}_p,y^{\mathrm{hi}}_p]$, the \AERA{} model and the exact model assign pixel $p$ the same class.
+\end{theorem}
+\begin{proof}
+The box bound follows from Cauchy--Schwarz row by row.
+IBP is sound for affine maps and monotone activations, and BN in inference mode is affine, so the exact logits lie in the propagated intervals.
+\end{proof}
+\begin{remark}[Several \AERA{} layers]
+With $L$ \AERA{} layers, the error entering layer $l$ through its inputs must also be propagated through the \emph{exact} attention of that layer.
+Writing $\mathcal L_k$ for local Lipschitz constants of the exact layers on the reachable set, the telescoping bound $\norm{F-\widehat F}\le\sum_l(\prod_{k>l}\mathcal L_k)\tau_l$ yields a per-layer tolerance allocation $\tau_l\propto(\prod_{k>l}\mathcal L_k)^{-1}$.
+Dot-product attention is not globally Lipschitz~\cite{kim2021lipschitz}, so $\mathcal L_k$ must come from local bounds (CROWN or IBP through attention~\cite{shi2020robustness}).
+For the DFUC design we use \AERA{} only at the decoder entry, where \cref{thm:pixel} applies directly.
+\end{remark}
+
+\subsection{Certificate-aware training}\label{sec:training}
+Certification is sound for \emph{any} weights, so a model trained with exact attention can be served with \AERA.
+\Cref{prop:free} shows that the \emph{cost} depends on the learned geometry, so we propose to train for cheap certification:
+\begin{equation}
+\mathcal L=\mathcal L_{\mathrm{seg}}+\lambda\,\mathbb E_{q}\bigl[\Psi_q(\emptyset)\bigr]
+\quad\text{or the cheaper proxy}\quad
+\mathcal L_{\mathrm{seg}}+\lambda\,\textstyle\sum_b\bar\eta_b^{\,2}\bigl(U_\infty+\omega_b\bigr),
+\end{equation}
+where $\bar\eta_b$ uses the ball bound with the batch-mean $\norm q$.
+Both terms are differentiable in the keys and values.
+Three regimes will be compared:
+(T0) train exact, serve \AERA;
+(T1) train exact with the regulariser, serve \AERA;
+(T2) train with the \AERA{} forward pass, whose gradients flow through the exact blocks and through the summaries, with the regulariser.
+The hypothesis to test is that T1 and T2 lower the refined fraction substantially at unchanged Dice.
+This is the single most important open question for practical value.
+
+\subsection{Further improvements on the table}\label{sec:improve}
+\begin{enumerate}[nosep]
+\item \textbf{Multilevel refinement.} Instead of computing a loose block exactly, split it into four sub-blocks with their own summaries (a quadtree in 2D, as in FMA~\cite{kang2023fma}). \Cref{thm:select} applies with costs $\kappa_b$, and exact computation happens only at leaves.
+\item \textbf{Tighter ranges.} The summary range bound overestimates the true $\max_j\abs{x_j}$ by about $4\times$ (\cref{sec:sanity}), and $\varphi(\eta)$ amplifies this exponentially. Options: per-block convex-hull sketches (support functions along a learned direction set), principal-box bounds in a \emph{shared} learned basis, and sub-block splitting. Asymmetric per-coordinate ranges were tried and did not help on synthetic data.
+\item \textbf{Numerator third moment.} Storing $T_b=\sum_j\Delta_j\otimes\Delta_j\otimes w_j$ at rank $r$ ($r^2d_v$ numbers) lets the numerator remainder use the half-width $\tfrac12(\varphi(\eta)-\varphi(-\eta))$ instead of $\varphi(\eta)$.
+\item \textbf{Third moments.} Storing a rank-$r$ third-moment tensor ($r^3$ numbers) adds the $\tfrac16\sum x_j^3$ term and pushes the sandwich to order 3.
+\item \textbf{Query-tile summaries.} Certify a whole tile at once with a query ball $\{q:\norm{q-\bar q}\le\rho_q\}$ to amortise the coarse pass. \Citet{ataei2026conic} warns that the varying-query case is the hard one, so per-query is the default.
+\item \textbf{Clustered blocks.} k-means blocks (SVG-EAR, MuSe) reduce $\eta_b$ for long sequences; spatial windows are natural for images.
+\end{enumerate}
+
+\subsection{Complexity summary}
+Building summaries costs $O(n\,d\,(d+d_v))$ once per key set with exact $S_b,C_b$, or $O(n\,d\,r)$ with randomised low-rank sketches, and is amortised over all queries.
+Per query, the coarse pass costs $O(B\,r\,(d+d_v))$ and refinement $O(R\,m\,(d+d_v))$.
+The QK-eval ratio to exact is therefore about $r/m+R/B$; for $m=64$, $r=4$ that is $6\%+R/B$.
+Memory overhead is $O(B(d+d_v)(r+2))$ per head.
+
+%=====================================================================
+\section{Numerical sanity study (synthetic only)}\label{sec:sanity}
+%=====================================================================
+\status{Synthetic data only. No trained model, no DFUC images yet.}
+
+\noindent Code: \texttt{aera\_bounds.py} in the \texttt{research/sanity} folder (CPU, double precision).
+\begin{itemize}[nosep]
+\item \textbf{T1, block bounds.} \TOneTrials{} random blocks ($m=64$, $d=d_v=64$), with key spread and temperature log-uniform over two orders of magnitude and anisotropic coordinates.
+\item \textbf{T2, full certificate.} $n=4096$ keys, $m=64$, $d=d_v=32$, $r=8$, on three families:
+  \begin{itemize}[nosep]
+  \item \emph{gaussian}: unstructured i.i.d.\ keys, the adversarial case;
+  \item \emph{clustered}: 64 clusters;
+  \item \emph{image}: $64\times64$ smooth random feature fields with a ``foot'', a ``lesion'' blob and a sharp boundary, random $1\times1$ query/key/value projections, and blocks of $8\times8$ spatial windows.
+  \end{itemize}
+  Tolerance is $\tau=\tau_{\mathrm{rel}}\cdot\overline{\norm{v-\mu}}$.
+\item \textbf{T3, equal budget.} Same data, fixed number $R$ of exactly computed blocks.
+\end{itemize}
+Variants (estimator + certificate):
+\begin{itemize}[nosep]
+\item \emph{zero-order + Taylor}: centroid compensation as in clustered attention, PISA block-zero-order and SVG-EAR, certified PISA-style with $\tfrac12e^\eta$;
+\item \emph{zero-order + sandwich} (0S);
+\item \emph{order-2 + Taylor}, certified with $\eta e^\eta/6$;
+\item \textbf{\AERA-M}: sandwich midpoint (\cref{cor:minimax});
+\item \textbf{\AERA-T}: Taylor-2 estimate certified by the sandwich;
+\item \AERA-M/T with \emph{asymmetric} ranges $[-\eta^-,\eta^+]$ from per-coordinate key minima and maxima.
+\end{itemize}
+
+\input{results_tables}
+
+\paragraph{Reading the results.}
+\begin{enumerate}[nosep]
+\item \textbf{Soundness.} There were no violations in any experiment, variant or tolerance (\cref{tab:t1,tab:t2}).
+\item \textbf{Tightness depends on spread, and that is where the sandwich wins} (\cref{tab:t1bins}).
+  \begin{itemize}[nosep]
+  \item For $\eta\ge1$, the regime where blocks are hard, the \AERA-M radius is within \SandTightZHi{}$\times$ (denominator) and \SandTightNHi{}$\times$ (numerator) of the true error, and \SandTightZVHi{}$\times$ for $\eta\in[2,4)$.
+  \item In the same regime, the PISA-style Taylor remainder is \TaylorZeroTightHi{}$\times$ and \TaylorZeroTightVHi{}$\times$ loose.
+  \item For very small $\eta$ every bound is tiny in absolute terms, and the ratio there mostly reflects the $\approx4\times$ overestimate of $\eta$ by the summary range bound.
+  \end{itemize}
+\item \textbf{Estimator quality} (\cref{tab:t3}). At equal budget on image-like data, \AERA-T beats zero-order compensation by \EBGainZeroImage{}$\times$ and top-$k$ dropping by \EBGainTopkImage{}$\times$. The midpoint estimate is less accurate in practice because the overestimated $\eta$ shifts it upward, but its \emph{certificate} is the smallest.
+\item \textbf{Adaptive cost} (\cref{tab:t2}).
+  \begin{itemize}[nosep]
+  \item On clustered keys \AERA-M reads \ClusterQKM{} of the QK-evals at $\tau_{\mathrm{rel}}=10^{-2}$.
+  \item On \emph{unstructured} gaussian keys it falls back to near-exact cost, as the hardness result requires.
+  \item On untrained image-like features it reads \ImgQKMTauHi{} at $\tau_{\mathrm{rel}}=0.1$ and \ImgQKMTauLo{} at $\tau_{\mathrm{rel}}=0.003$. That is honest but not yet a large saving, which is why certificate-aware training (\cref{sec:training}) and multilevel refinement (\cref{sec:improve}) are central.
+  \end{itemize}
+\item \textbf{Boundary map.} Key blocks containing a region boundary are refined \MixedRefined{} of the time, against \PureRefined{} for homogeneous blocks (\AERA-M, $\tau_{\mathrm{rel}}=0.1$; \cref{tab:t2}).
+\item \textbf{Negative result.} Asymmetric ranges gave no measurable gain on this data, because the per-coordinate box bound is looser (\BoxOverTrue{}$\times$ the true range) than the ball bound (\BallOverTrue{}$\times$). Tighter range bounds remain the main lever (\cref{sec:improve}).
+\item \textbf{Bound vs.\ error correlation.} The log-correlation between certificate and actual error (\cref{tab:t2}) is an early answer to the ``reliability'' question (Experiment E3). It is high on clustered data and moderate on image-like data.
+\end{enumerate}
+
+%=====================================================================
+\section{Experimental protocol}\label{sec:protocol}
+%=====================================================================
+\subsection{DFUC\,2022 segmentation}
+\paragraph{Data.} Use the 2000 labelled training images ($640\times480$). Make five folds with fixed seeds; if patient identifiers are available, split by patient to avoid leakage. The official test set (2000 images, hidden masks) is used once at the end through the challenge leaderboard.
+\paragraph{Pipeline.}
+\begin{itemize}[nosep]
+\item MobileNetV3-Large encoder~\cite{howard2019mobilenetv3}, ImageNet-pretrained.
+\item Input $512\times512$ (zero-padded, as in HarDNet-DFUS) and native $640\times480$.
+\item Attention modules at the stride-16 bottleneck ($32\times32=1024$ tokens) and at stride 8 ($64\times64=4096$ tokens), where attention cost is no longer negligible.
+\item U-Net-style decoder~\cite{ronneberger2015unet}.
+\item Attention setup: 4 heads, $d=32$, $8\times8$ windows ($m=64$), rank $r=4$.
+\item Loss: Dice + BCE. Augmentation: the HarDNet-DFUS recipe.
+\end{itemize}
+\paragraph{Models (identical folds, schedule and augmentation).}
+\begin{enumerate}[nosep]
+\item U-Net (MobileNetV3 encoder, no attention).
+\item + CBAM~\cite{woo2018cbam}.
+\item + ECA~\cite{wang2020eca}.
+\item + exact softmax MHSA, same placement.
+\item + Quest-style top-$k$ blocks~\cite{tang2024quest}.
+\item + PISA-style compensation~\cite{li2026pisa}.
+\item + BiFormer routing~\cite{zhu2023biformer}.
+\item + \AERA{} in three training regimes: T0 (same weights as model 4, served with \AERA{} at $\tau_{\mathrm{rel}}\in\{0.003,0.01,0.03,0.1\}$), T1, and T2. Each is run in both modes, \AERA-M (fewest refinements) and \AERA-T (best typical accuracy).
+\end{enumerate}
+\paragraph{Metrics.}
+\begin{itemize}[nosep]
+\item Accuracy: Dice and IoU (image-level means, as in the challenge), Boundary F1 (tolerance 2\,px), precision, recall, FPE and FNE.
+\item Size and compute: parameters; FLOPs in total and \emph{attention-module only}; QK-evals.
+\item Speed and memory: latency (CPU and GPU, batch 1, median of 100 runs after warm-up); peak memory.
+\end{itemize}
+\paragraph{Statistics.} Report mean $\pm$ std over 5 folds $\times$ 3 seeds, use paired Wilcoxon tests against the exact softmax model, and report effect sizes.
+
+\subsection{The three headline experiments, plus three supporting ones}
+\begin{description}[nosep,leftmargin=1.2em]
+\item[E1 Accuracy.] Do \AERA{} models match exact-softmax Dice and IoU? We expect non-inferiority within 0.5 Dice points. With T0, the difference is bounded by the uncertified-pixel fraction (E5).
+\item[E2 Efficiency.] Compare attention-module QK-evals, FLOPs and latency against the exact model as functions of $\tau$ and resolution. \emph{Caveat:} at stride 16 attention is a small share of total network FLOPs, so efficiency is reported at module level and at stride 8 and $1024^2$ inputs.
+\item[E3 Reliability.] Report the per-query correlation (Spearman) between $\cert$ and the true error $\norm{\hat o-o}$, the tightness distribution, and zero violations over the whole validation set.
+\item[E4 Pareto.] Plot refined fraction vs.\ $\tau$, and Dice vs.\ QK-evals, for \AERA{}, PISA-style, top-$k$ and top-$p$.
+\item[E5 Certified agreement.] Report the fraction of pixels certified identical to the exact model (\cref{thm:pixel}), how it relates to lesion boundaries, and clinician-facing overlays of the refinement map.
+\item[E6 Domain independence.] Drop \AERA{} into a pretrained ViT/DeiT (ImageNet validation subset) and a small language model (perplexity and a long-context retrieval task) \emph{without retraining}. Report accuracy deltas and QK-evals. This is the experiment that supports a general-purpose claim.
+\end{description}
+
+\subsection{Compute plan}
+The development machine has no CUDA device: PyTorch is CPU-only and the GPU is AMD.
+Theory checks, unit tests and small ablations run locally.
+Training runs on Colab or Kaggle GPUs, or with ROCm or DirectML.
+A rough budget is 8 model variants $\times$ 5 folds, about 1--2\,h each on a T4-class GPU at $512^2$; E6 adds inference-only runs.
+
+%=====================================================================
+\section{Novelty claims checklist}\label{sec:claims}
+%=====================================================================
+\begin{table}[!htbp]
+\centering\small
+\caption{Each claim set against the closest prior work. ``Status'' records what is verified as of this draft.}
+\label{tab:claims}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}lXXl@{}}
+\toprule
+Claim & Closest prior work & Difference & Status\\
+\midrule
+C1 Sandwich certificate for block partition functions & Bennett~\cite{bennett1962}; PISA Thm~C.1 & Two-sided and summary-computable; sharp; minimax estimator (\cref{prop:sharp,cor:minimax}) & proved; measured\\
+C2 Range bounds from summaries only & Quest min/max~\cite{tang2024quest} & Used to certify output error, not to rank & proved\\
+C3 Optimal one-shot certified selection; free tile sharing & SVG-EAR routing~\cite{zhou2026svgear} & Sound surrogate; exact optimality; no probe & proved\\
+C4 Deterministic soundness on every input & vAttention, Perturbed Retrieval (prob); Top-$k$ TV (det-all) & Deterministic, summaries only, exact fallback & proved\\
+C5 Certified pixel agreement & verification~\cite{shi2020robustness,gowal2018ibp} & Approximation error to decision equivalence & proved; untested\\
+C6 Certificate-aware training & NSA/MoBA (trained, uncertified) & Trains for cheap certification & hypothesis\\
+\midrule
+\emph{Not claimed} & PISA, MuSe, SPLA & Block Taylor or multipole \emph{estimators} (zero-, first-, second-order) are prior art & ---\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Venues.}
+The DFUC application with E1--E5 fits MICCAI or MIDL.
+The mechanism with E3, E4 and E6 (ViT and LLM drop-in, plus a fused kernel) fits NeurIPS or ICLR.
+For a high-impact mechanism paper, E6 with a real kernel and wall-clock gains is essential; DFUC alone will not carry a general-purpose claim.
+
+%=====================================================================
+\section{Risks and where \AERA{} can lose}\label{sec:risks}
+%=====================================================================
+\begin{enumerate}[nosep]
+\item \textbf{Large spread.} If learned keys have large within-block spread, almost every block is refined and the method degrades to exact plus overhead. This is observed on our untrained image-like features; mitigations are T1/T2 training, multilevel refinement and clustered blocks.
+\item \textbf{Short sequences.} At about 1k tokens the summary overhead ($r/m$) and the sort may cancel the savings.
+\item \textbf{Kernels.} Fewer QK-evals do not guarantee faster wall-clock time. A fused Triton or CUDA kernel is needed for E2/E6 latency claims; CPU timings can be misleading.
+\item \textbf{Uniform guarantees are impossible.} Cost is adaptive by design~\cite{haverbeck2026hard}. Claims must be phrased per instance.
+\item \textbf{Fast-moving field.} Several closest works appeared in 2026 (PISA, SVG-EAR, Perturbed Retrieval, Conic Certification). The novelty check must be repeated just before submission.
+\item \textbf{Dataset.} The DFUC licence and usage terms must be respected, and test masks are hidden. Patient-level leakage across folds is possible if identifiers are unavailable.
+\end{enumerate}
+
+%=====================================================================
+\section{Roadmap for the implementation phase}
+%=====================================================================
+\begin{enumerate}[nosep]
+\item \texttt{aera/summaries.py}: block statistics, low-rank $S_b$ and $C_b$, range descriptors; batched PyTorch.
+\item \texttt{aera/certificate.py}: \cref{lem:range}, \cref{thm:block,thm:out,thm:select}; unit tests, including a port of the sanity checks.
+\item \texttt{aera/aera\_attention.py}: \texttt{nn.Module} with the T0/T1/T2 modes, per-query certificates and refinement maps.
+\item \texttt{aera/ibp.py}: interval propagation through the decoder (\cref{thm:pixel}).
+\item \texttt{models/}: MobileNetV3-UNet with pluggable attention (none, CBAM, ECA, MHSA, top-$k$, PISA-style, BRA, \AERA).
+\item \texttt{train\_dfuc.py}, \texttt{eval\_dfuc.py}: folds, metrics, Boundary F1, FLOPs and latency.
+\item \texttt{bench/}: E6 drop-in for ViT/DeiT and a small LM; QK-eval counters; a kernel prototype.
+\end{enumerate}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}

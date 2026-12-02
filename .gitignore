@@ -1,0 +1,24 @@
+# images (excluded on request)
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+*.webp
+*.svg
+*.tif
+*.tiff
+
+# build / tooling
+node_modules/
+review1/qa/
+__pycache__/
+*.pyc
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.synctex.gz
+~$*.pptx

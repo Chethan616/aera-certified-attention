@@ -1,0 +1,435 @@
+Diabetic Foot Ulcer Grand Challenge 2022
+Summary
+Connah Kendrick1[0000−0002−3623−6598], Bill Cassidy1[0000−0003−3741−8120], Neil
+D. Reeves2[0000−0001−9213−4580], Joseph M. Pappachan3[0000−0003−0886−5255],
+Claire O’Shea4, Vishnu Chandrabalan3[0000−0002−2687−1096], and Moi Hoon
+Yap1[0000−0001−7681−4287]
+1 Department of Computing and Mathematics, Manchester Metropolitan University,
+Manchester M1 5GD, UK
+2 Musculoskeletal Science and Sports Medicine, Manchester Metropolitan University,
+Manchester M1 5GD, UK
+3 Lancashire Teaching Hospitals NHS Foundation Trust, Preston, PR2 9HT, UK
+4 Waikato District Health Board, Hamilton 3240, New Zealand
+Connah.Kendrick@mmu.ac.uk
+Abstract. The Diabetic Foot Ulcer Challenge 2022 focused on the task
+of diabetic foot ulcer segmentation, based on the work completed in
+previous DFU challenges. The challenge provided 4000 images of full-
+view foot ulcer images together with corresponding delineation of ulcer
+regions. This paper provides an overview of the challenge, a summary of
+the methods proposed by the challenge participants, the results obtained
+from each technique, and a comparison of the challenge results. The best-
+performing network was a modiﬁed HarDNet-MSEG, with a Dice score
+of 0.7287.
+1
+Introduction
+Initial works [1,2] in diabetic foot ulcer (DFU) analysis demonstrated that deep
+neural networks had the potential to give reliable classiﬁcation and segmentation
+outcomes for DFU regions. However, these works were limited by small dataset
+size (705 images), low image resolution (500 × 500 pixels) and non-clinical an-
+notations. In more recent works, Yap et al. [3,4] hosted the ﬁrst DFU detection
+and classiﬁcation challenges, in conjunction with MICCAI 2020 and MICCAI
+2021. Then, followed by Wang et al. [5,6] who hosted an online MICCAI 2021
+event in The Foot Ulcer Segmentation Challenge (FUSeg). They combined a
+series of datasets from the AZH wound care centre and released a 2020 dataset
+containing 1109 224×224 images. Then, they released a newer dataset [6] for the
+FUSeg challenge, containing 1210 images, with a resolution of 512 × 512 pixels.
+In addition, 160 images from the Medetec wound dataset was included, resized
+to 560 × 391 pixels. The data was annotated by clinical staﬀat the AZH foot
+clinic, but was low resolution and included black borders to pad the images.
+In 2022, Kendrick et al. [7] introduced the DFUC2022 dataset, which con-
+tains 2000 high resolution DFU images with clinical annotations, and 2000 im-
+ages without annotations for use as the test set. When compared to last year’s
+arXiv:2304.12001v1  [cs.CV]  24 Apr 2023
+
+challenge [4], the total number of participating countries increased from 25 to
+47. Figure 1 highlights the distribution of the DFUC2022 dataset users.
+Fig. 1. Distribution of researchers by country of origin who used the DFUC2022
+datasets.
+2
+Methodology
+This section summarises the creation of the DFUC2022 dataset, the performance
+metrics, and presents an analysis of the methods proposed by the participants
+of the challenge.
+2.1
+Datasets and Ground Truth
+The DFUC2022 dataset is the largest publicly available DFU segmentation
+dataset and has the highest resolution images. The dataset consists of 4000
+images collected from diabetic foot clinics at the Lancashire Teaching Hospi-
+tals NHS Foundation Trust, UK. Each image was collected using one of three
+cameras by medical photographers during patient appointments. During each ap-
+pointment, medical photographers took photographs of the ulcers at a distance
+of approximately 30-40cm without the aid of a tripod [8,9]. In some cases, the
+photographs show a consistent background (blue or white), but others showed
+no background. These issues highlight the challenges inherent in manual medical
+photography in clinical settings.
+The dataset was annotated by 5 podiatrists using the VGG annotator [10,11]
+software to create polygon outlines of the DFU wound regions. The dataset was
+then processed using an active contour algorithm [12] which smoothed the man-
+ually delineated regions that were drawn around the DFU regions. For further
+details, please refer to Kendrick et al. [7].
+
+For DFUC2022, we split the dataset into two sets of 2000 images, one for
+training, and the second for validation and testing. The training set comprises a
+variety of DFU cases, where individual feet may exhibit multiple DFUs, resulting
+in a total of 2304 ulcers in the training set. The dataset comprised cases of the
+same wound at diﬀerent stages of development, whereby cases may be healing
+or may have becoming more severe. Due to the whole foot nature of the images
+and some early cases, a large portion (89%) of the DFU wounds were less than
+5% of the total image size. However, the dataset still comprised DFU within the
+size range between 0.04% - 35.04% of the total image size.
+2.2
+Performance Metrics
+We compared the performance of the deep learning networks on the accuracy
+of the segmentation using Dice coeﬃcient, Jaccard, False Positive Error (FPE)
+and False Negative Error (FNE). We used image-based metrics so that multiple
+lesions in a single image were treated as one whole lesion. To determine the
+leaderboard ranking we used the Dice coeﬃcient 1. The equation is based on
+Intersection over Union (IoU), but doubles the amount of pixels. This provides
+the metric with preserved sensitivity and resistance to outliers. In addition to
+providing a value between 0−1, where 0 is no overlap and 1 is an exact overlap.
+Dice = 2 ∗
+|X ∩Y |
+|X| + |Y | −|X ∩Y |
+(1)
+We also included the Jaccard index, also called IoU. The metric compares
+the area of overlap over the area of union. It also outputs values similar to Dice.
+IoU = |X ∩Y |
+|X| + |Y |
+(2)
+The FPE indicates the percentage in which a selected system falsely predicts
+a non-DFU pixel as DFU.
+FPE =
+FP
+FP + TN
+(3)
+The FPE indicates the percentage in which a selected system falsely predicts
+a DFU pixel as non-DFU.
+FNE =
+FN
+FN + TP
+(4)
+For both the Dice and the Jaccard metrics, the metrics assume overlap has
+occurred, if no overlap is present we score 0 for that image.
+2.3
+Summary of the Proposed Methods
+In this section, we summarise the methods used by the top 10 entries for the
+DFUC2022. We present the methods in reverse order, i.e., start from the 10th
+
+position and through the leaderboard top rank. We provide a brief overview of
+the methods used and the scores that each achieved.
+The method that ranked 10th in the challenge was submitted by AGH MVG
+(the team from AGH University of Science and Technology, Poland). They used
+an end-to-end ensemble of 3 models in their proposed pipeline, namely, YOLOv4
+[13] to localise the DFU, and a Vision Transformer DETR [14] with a U-Net mod-
+ule to segment the detected DFU regions. They used an augmentation technique
+to train the model in which the extracted DFU region has diﬀerent percent-
+ages of visibility allowing the network to learn from semi-occluded images. Their
+approach achieved a Dice score of 0.6725.
+The method which placed 9th was submitted by IISLab (Technical Univer-
+sity of Kosice, Kosice, Slovakia and Department of Burns and Reconstructive
+Surgery, PJ Safarik University and Hospital Agel, Kosice-Saca, Slovakia). They
+modiﬁed the nnU-Net [15] architecture to work with 2D data rather than 3D
+data that the model had originally been designed for. They implemented two
+versions of the model, with and without skip connections to bridge data be-
+tween convolutional and deconvolutional layers of the U-Net. Additionally, they
+analysed the use of cutmix [16] and mixup [17] augmentations and observed that
+using a combination of both increased the performance of the network. Overall,
+their best model achieved a Dice score of 0.6975.
+The 8th place method was submitted by DGUT-XP (Dongguan University
+Of Technology, China). They achieved a Dice score of 0.6894. However, they did
+not submit their method description for inclusion into the summary paper.
+The method in 7th place was submitted by GP 2022 (Alexandria University,
+Egypt and University of Southern California, USA). They used an ensemble of
+two models: DeepLabV3+ [18] and SegFormer [19]. They used pretraining for
+both models with the ade20k dataset [20], but with diﬀerent optimisers. They
+applied standard augmentation techniques to the images during training, and
+ensembled the results from both networks to produce the ﬁnal prediction. Ad-
+ditionally, they included a post-processing stage for hole ﬁlling and the removal
+of small pixel regions. They achieved a Dice score of 0.6986.
+The method in 6th place was submitted by FDHO (University of Applied
+Sciences and Arts Dortmund, Germany). They used a combined-reﬁnement ap-
+proach where they generated realistic DFU images using StyleGan+ADA [21].
+They also trained a series of models based on a Feature Pyramid Network us-
+ing the modiﬁed ResNeXt-101 backbone to include the squeeze and excite layer.
+The models were used to annotate the generated images, which were used to
+train a series of extended models under 5-fold cross validation. To aid the pro-
+cess, they performed data augmentation over the dataset. In addition, they used
+post-processing to remove small pixels regions in the prediction results. They
+achieved a FID score of 19.09 on the generated images, demonstrating the abil-
+ity to generate a diverse dataset as well as a Dice score of 0.7169 for the ensemble
+of extended models.
+The method which placed 5th was submitted by Seoyoung (Sogang Univer-
+sity, South Korea). They used a Swim Transformer based backbone for the upper
+
+network. They padded the dataset by using a series of augmentation techniques
+resulting in a total of 8000 training images which included the original training
+images. They also experimented using DeepLabV3+, OCRNet, and ConvNeXt
+[22]. Using their approach, they achieved a Dice score of 0.7220, however, the
+author did not submit a full paper.
+The method in 4th place was submitted by Adar-Lab (National Yang Ming
+Chiao Tung University, Taiwan). They implemented a two-stage approach, ﬁrstly
+they used Fast R-CNN [23] to perform object detection on the high-resolution
+image. From the Fast R-CNN model they extract regions of interest, then they
+used TransFuse [24] for segmentation. In their experiment, they use diﬀerent
+fusion techniques to merge transformer and CNN outputs. They used a unique
+augmentation approach for the model architecture, where for every original im-
+age, they cropped 4 images from each corner, with the size of 384 × 384 pixels.
+In their training, they used a combined loss of pixel-based Binary Cross-Entropy
+(BCE) and IoU. They achieved a Dice score of 0.7254.
+The method placed 3rd was submitted by agaldran (Universitat Pompeu
+Fabra, Spain). They implemented a two-length cascade of encoder decoder net-
+works, the encoders were pretrained on imagenet, whereas the decoders used
+feature-pyramid networks [25], which improved the feature extraction of DFU
+at diﬀerent sizes. Their experiments showed that the ResNeXt101 model had
+the best performance. They further increased the performance by performing a
+study of loss metrics, i.e., BCE training only, Dice training only, BCE with slow
+interpolation to Dice, BCE and a hard switch to Dice, and BCE+Dice training.
+They showed that for DFU and polyp segmentation the combined BCE+Dice
+work performed best and provided valuable insights into the eﬀect of these com-
+bined losses on the training process. They achieved a Dice score of 0.7263.
+The method which placed 2nd was submitted by LkRobotAILab (West China
+Hospital, China). Their method is based on the state-of-the-art segmentation
+network OCRNet [26]. They completed an ablation study using an alterna-
+tive model backbone that uses a mix of convolutional and transformer-based
+structures. Their study showed improvements to network performance when us-
+ing ConvNeXt-XLarge with pre-training on ImageNet-21K. The dataset images
+were processed using gamma correction to help standardise during inference. Fi-
+nally, to reﬁne network performance, they used boundary loss which focuses on
+the edges of the predicted segmentation regions. They achieved a Dice score of
+0.7280.
+The winning entry for DFUC2022 was submitted by yllab (National Tsing
+Hua University, Taiwan). Their method was inspired by the state-of-the-art in
+polyp segmentation in colonoscopy videos. The network was based on HarDNet-
+MSEG [27], which uses an encoder-decoder structure. The encoder improved
+upon the Densenet [28] structure by reducing the number of shortcuts and in-
+creasing channel count. The decoder takes input from the encoder at multiple
+stages through specialised Receptive Field Block (RFB) modules which are then
+aggregated via dense layers and upsampled for the ﬁnal segmentation result.
+They improved the HarDNet-MSEG model by balancing the inputs and outputs
+
+of the encoder by splitting the channels of the input, as well as adjusting the
+skip connections to diﬀerent layers. The decoder is then replaced with a Lawin
+Transformer [29]. They then use post processing to ﬁll holes in the resulting seg-
+mentation map. Using this method, they achieved the best Dice score of 0.7287.
+3
+Results and Discussion
+In total, we received 1320 submissions throughout the whole challenge process.
+In addition, a total of 22 teams participated in the challenge, with 50 individ-
+ual users registered on the DFUC2022 Grand Challenge website. There were
+approximately 1100 submissions for the validation stage. During the validation
+stage, we allowed a maximum of 10 submissions per-day with a maximum of 200
+prediction masks per submission. The best performing team for the validation
+stage was LkRobotAILab, with a Dice score of 0.7156, a Jaccard score of 0.6195,
+and a FNE score of 0.2352. We note that team seoyoung achieved the best FPE
+score of 0.2312.
+During the release of the test set, we observed that the positions on the
+leaderboard changed. Table 1 compares the performance of the Top-10 submis-
+sions. Yllab was the winning team, with a Dice score of 0.7287, an improvement
+of 0.1579 over the baseline scores of the test set (0.5708), provided by the or-
+ganisers [7]. LkRobotAILab scored the best Jaccard score of 0.6276, with 0.1727
+improvement over the baseline scores. Agadran scored 0.2210 on FPE, with
+0.1614 improvement over the baseline. Finally, Adar-Lab scored 0.1847 for FNE,
+with 0.0654 improvement over the baseline result.
+The results demonstrate an improvement over the baseline scores in most
+cases. This highlights the ability of the proposed techniques to segment DFU
+regions. However, in the case of FNE, we observed only a minor improvement on
+the scores. This is most likely due to the ratio of DFU pixels in the images, com-
+pared to the non-DFU pixels. As highlighted by some participants, duplication
+identiﬁcation, where the same image had been labelled by more than one clin-
+ician, demonstrated disagreement between annotators which could potentially
+improve the performance of segmentation if resolved. After the challenge, the
+organisers have opened a live leaderboard, where at the time of writing this pa-
+per, the best performance is reported by Kendrick et al. [7], with a Dice score
+of 0.7446.
+4
+Conclusion
+In this study, we introduced the largest publicly available DFU segmentation
+dataset, annotated by clinical experts working in diabetic foot clinics. We pro-
+pose a supervised technique to track the wound progression and recovery at
+point of care. This dataset is not the ﬁrst publicly available DFU segmentation
+dataset, however, our dataset contains the largest number of images at a higher
+resolution than those datasets previously released. We provide this new dataset
+to the research community to encourage further research and progress in the
+
+Table 1. The top-10 participating teams in DFUC2022, starting with the best Dice
+score.† = higher score is better; ⊎= lower score is better. Bold indicates the best
+overall result.
+Team
+Metrics
+Dice † Jaccard † FPE ⊎FNE ⊎
+yllab
+0.7287
+0.6252
+0.2048 0.2341
+LkRobotAILab 0.7280
+0.6276
+0.2154 0.2261
+Agadran
+0.7263
+0.6273
+0.2262 0.2210
+Adar-Lab
+0.7254
+0.6245
+0.1847 0.2582
+seoyoung
+0.7220
+0.6208
+0.1925 0.2584
+FHDO
+0.7169
+0.6130
+0.214
+0.2453
+GP 2022
+0.6986
+0.5921
+0.2065 0.2778
+DGUT-XP
+0.6984
+0.5945
+0.2523 0.2379
+IISlab
+0.6974
+0.5926
+0.2163 0.2734
+AGH MVG
+0.6725
+0.5690
+0.2555 0.2830
+ﬁeld. The advancements shown in our proposed method have the potential to
+be used to support clinical staﬀin hospital settings and to assist with at-home
+tracking of DFU by patients. Thus, aiding the treatment process and preventing
+future complications such as infection and resulting limb amputation.
+The networks demonstrated in this paper show that although deep learning
+can provide accurate results, there is still much work to do in the task of au-
+tomated segmentation of DFU wounds. These challenges include the ability to
+segment early onset and small DFU regions in whole foot images, the diﬀerential
+between DFU and peri-wound regions, and contextual wound information such
+as signs of healing and degradation.
+This work can help to progress the ﬁeld by using such models as part of fully
+automated DFU monitoring systems that can be used at home or in foot clinics
+to track DFU healing progress and to relieve burden on healthcare workers.
+This work will build on our existing framework [30] in delivering an easy-to-use
+system capable of advanced forms of diabetic foot analysis, which will include
+longitudinal monitoring as a means of assessing wound healing progress.
+Acknowledgment
+We would like to thank the MICCAI conference for hosting DFUC2022, and
+AITIS for sponsoring the wining teams’ prizes. We would also like to thank all
+participants of the challenge for their eﬀort and contributions to DFU research.
+References
+1. Manu Goyal, Neil D. Reeves, Satyan Rajbhandari, Naseer Ahmad, Chuan Wang,
+and Moi Hoon Yap. Recognition of ischaemia and infection in diabetic foot ulcers:
+Dataset and techniques. Computers in Biology and Medicine, 117:103616, 2020.
+
+2. Manu Goyal, Moi Hoon Yap, Neil D Reeves, Satyan Rajbhandari, and Jennifer
+Spragg.
+Fully convolutional networks for diabetic foot ulcer segmentation.
+In
+Systems, Man, and Cybernetics (SMC), 2017 IEEE International Conference on,
+pages 618–623. IEEE, 2017.
+3. Moi Hoon Yap, Ryo Hachiuma, Azadeh Alavi, Raphael Br¨ungel, Bill Cassidy,
+Manu Goyal, Hongtao Zhu, Johannes R¨uckert, Moshe Olshansky, Xiao Huang,
+Hideo Saito, Saeed Hassanpour, Christoph M. Friedrich, David B. Ascher, An-
+ping Song, Hiroki Kajita, David Gillespie, Neil D. Reeves, Joseph M. Pappachan,
+Claire O’Shea, and Eibe Frank. Deep learning in diabetic foot ulcers detection: A
+comprehensive evaluation. Computers in Biology and Medicine, 135:104596, 2021.
+4. Moi Hoon Yap, Neil Reeves, Andrew Boulton, Satyan Rajbhandari, David Arm-
+strong, Arun G Maiya, Bijan Najaﬁ, Eibe Frank, and Justina Wu. Diabetic foot
+ulcers grand challenge 2020. DOI: https://doi. org/10.5281/zenodo, 3715020, 2020.
+5. Chuanbo Wang, DM Anisuzzaman, Victor Williamson, Mrinal Kanti Dhar,
+Behrouz Rostami, Jeﬀrey Niezgoda, Sandeep Gopalakrishnan, and Zeyun Yu. Fully
+automatic wound segmentation with deep convolutional neural networks. Scientiﬁc
+reports, 10(1):1–9, 2020.
+6. Behrouz Rostami, DM Anisuzzaman, Chuanbo Wang, Sandeep Gopalakrishnan,
+Jeﬀrey Niezgoda, and Zeyun Yu. Multiclass wound image classiﬁcation using an en-
+semble deep cnn-based classiﬁer. Computers in Biology and Medicine, 134:104536,
+2021.
+7. Connah Kendrick, Bill Cassidy, Joseph M Pappachan, Claire O’Shea, Cornelious J
+Fernandez, Elias Chacko, Koshy Jacob, Neil D Reeves, and Moi Hoon Yap. Trans-
+lating clinical delineation of diabetic foot ulcers into machine interpretable seg-
+mentation. arXiv preprint arXiv:2204.11618, 2022.
+8. Moi Hoon Yap, Connah Kendrick, Neil D Reeves, Manu Goyal, Joseph M Pap-
+pachan, and Bill Cassidy. Development of diabetic foot ulcer datasets: An overview.
+Diabetic Foot Ulcers Grand Challenge, pages 1–18, 2021.
+9. Joseph M Pappachan, Bill Cassidy, Cornelius James Fernandez, Vishnu Chandra-
+balan, and Moi Hoon Yap. The role of artiﬁcial intelligence technology in the care
+of diabetic foot ulcers: the past, the present, and the future. World Journal of
+Diabetes, 13:1131–1139, 12 2022.
+10. A.
+Dutta,
+A.
+Gupta,
+and
+A.
+Zissermann.
+Vgg
+image
+annotator
+(via).
+”http://www.robots.ox.ac.uk/ vgg/software/via/”, 2016.
+11. Abhishek Dutta and Andrew Zisserman. The via annotation software for images,
+audio and video. In Proceedings of the 27th ACM International Conference on
+Multimedia, MM ’19, New York, NY, USA, 2019. ACM.
+12. Dirk-Jan Kroon. Snake: Active contour. Online, January 2022.
+13. Shubham Shinde, Ashwin Kothari, and Vikram Gupta. Yolo based human action
+recognition and localization. Procedia computer science, 133:831–838, 2018.
+14. Weijian Xu, Yifan Xu, Tyler Chang, and Zhuowen Tu. Co-scale conv-attentional
+image transformers. In Proceedings of the IEEE/CVF International Conference on
+Computer Vision, pages 9981–9990, 2021.
+15. Fabian Isensee, Jens Petersen, Andre Klein, David Zimmerer, Paul F Jaeger, Si-
+mon Kohl, Jakob Wasserthal, Gregor Koehler, Tobias Norajitra, Sebastian Wirkert,
+et al. nnu-net: Self-adapting framework for u-net-based medical image segmenta-
+tion. In Bildverarbeitung f¨ur die Medizin 2019, pages 22–22. Springer, 2019.
+16. Sangdoo Yun, Dongyoon Han, Seong Joon Oh, Sanghyuk Chun, Junsuk Choe, and
+Youngjoon Yoo. Cutmix: Regularization strategy to train strong classiﬁers with
+localizable features. In Proceedings of the IEEE/CVF international conference on
+computer vision, pages 6023–6032, 2019.
+
+17. Hongyi Zhang, Moustapha Cisse, Yann N Dauphin, and David Lopez-Paz. mixup:
+Beyond empirical risk minimization. In International Conference on Learning Rep-
+resentations, 2018.
+18. Liang-Chieh Chen, George Papandreou, Iasonas Kokkinos, Kevin Murphy, and
+Alan L Yuille.
+Deeplab: Semantic image segmentation with deep convolutional
+nets, atrous convolution, and fully connected crfs. IEEE transactions on pattern
+analysis and machine intelligence, 40(4):834–848, 2018.
+19. Enze Xie, Wenhai Wang, Zhiding Yu, Anima Anandkumar, Jose M Alvarez, and
+Ping Luo. Segformer: Simple and eﬃcient design for semantic segmentation with
+transformers.
+Advances in Neural Information Processing Systems, 34:12077–
+12090, 2021.
+20. Bolei Zhou, Hang Zhao, Xavier Puig, Sanja Fidler, Adela Barriuso, and Antonio
+Torralba.
+Scene parsing through ade20k dataset.
+In Proceedings of the IEEE
+conference on computer vision and pattern recognition, pages 633–641, 2017.
+21. Tero Karras, Miika Aittala, Janne Hellsten, Samuli Laine, Jaakko Lehtinen, and
+Timo Aila. Training generative adversarial networks with limited data. Advances
+in Neural Information Processing Systems, 33:12104–12114, 2020.
+22. Zhuang Liu, Hanzi Mao, Chao-Yuan Wu, Christoph Feichtenhofer, Trevor Darrell,
+and Saining Xie. A convnet for the 2020s. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages 11976–11986, 2022.
+23. Ross Girshick. Fast r-cnn. In Proceedings of the IEEE international conference on
+computer vision, pages 1440–1448, 2015.
+24. Yundong Zhang, Huiye Liu, and Qiang Hu. Transfuse: Fusing transformers and
+cnns for medical image segmentation. In International Conference on Medical Im-
+age Computing and Computer-Assisted Intervention, pages 14–24. Springer, 2021.
+25. Tsung-Yi Lin, Piotr Doll´ar, Ross Girshick, Kaiming He, Bharath Hariharan, and
+Serge Belongie. Feature pyramid networks for object detection. In Proceedings of
+the IEEE conference on computer vision and pattern recognition, pages 2117–2125,
+2017.
+26. Huajun Liu, Fuqiang Liu, Xinyi Fan, and Dong Huang. Polarized self-attention:
+towards high-quality pixel-wise regression. arXiv preprint arXiv:2107.00782, 2021.
+27. Chien-Hsiang Huang, Hung-Yu Wu, and Youn-Long Lin. HarDNet-MSEG: A Sim-
+ple Encoder-Decoder Polyp Segmentation Neural Network that Achieves over 0.9
+Mean Dice and 86 FPS. pages 1–13, 2021.
+28. Gao Huang, Zhuang Liu, Laurens Van Der Maaten, and Kilian Q Weinberger.
+Densely connected convolutional networks. In Proceedings of the IEEE conference
+on computer vision and pattern recognition, pages 4700–4708, 2017.
+29. Haotian Yan, Chuang Zhang, and Ming Wu. Lawin transformer: Improving se-
+mantic segmentation transformer with multi-scale representations via large window
+attention. arXiv preprint arXiv:2201.01615, 2022.
+30. Bill Cassidy, Neil D Reeves, Joseph M Pappachan, Naseer Ahmad, Samantha Hay-
+cocks, David Gillespie, and Moi Hoon Yap. A cloud-based deep learning framework
+for remote detection of diabetic foot ulcers. IEEE Pervasive Computing, 2022.
