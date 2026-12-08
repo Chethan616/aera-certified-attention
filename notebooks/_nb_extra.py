@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.abspath('../scripts'))
 from common import load_model, capture, dataset_of
 from aera.data import load
 RUNS = os.path.abspath('../runs')
-MODELS = [m for m in ['mnist_T0', 'mnist_T1', 'mnist_T1_l002', 'fashion_T0', 'fashion_T1'] if os.path.exists(os.path.join(RUNS, m, 'model.pt'))]
+MODELS = [m for m in ['mnist_T0', 'mnist_T1', 'mnist_T2', 'fashion_T0', 'fashion_T1', 'fashion_T2'] if os.path.exists(os.path.join(RUNS, m, 'model.pt'))]
 def regime(name): return name.split('_', 1)[1]
 print('models found:', MODELS)
 ''')
@@ -14,7 +14,7 @@ print('models found:', MODELS)
 # =====================================================================================
 NB['02_training_certvit'] = [
     md('''
-# 02 · Training CertViT with and without the certificate-aware loss
+# 02 · Training CertViT: exact, certificate loss, block-coherence loss
 
 **Model (135 k parameters).** 32×32 input (MNIST / Fashion-MNIST padded from 28×28) → two 3×3 conv
 layers (receptive field 5×5) → **1024 tokens** of width 64 in Morton (Z-) order with learned positions →
@@ -24,15 +24,17 @@ inference, which is what makes the decision certificate in notebook 04 exact.
 
 **Regimes.**
 * **T0**: ordinary training with exact attention.
-* **T1**: the same, plus $\\lambda\\,\\mathbb E_q\\log(1+\\Psi_q(\\emptyset)/\\tau_{\\rm ref})$ with $\\tau_{\\rm ref}=0.01$, where
-  $\\Psi_q(\\emptyset)$ is the AERA certificate of the *summary-only* answer for query $q$ (no block read
-  exactly), relative to the mean value norm, on 8×8 windows ($m=64$), averaged over 64 random queries
-  per image, head and layer. Training still uses exact attention; the term only shapes the keys and
-  values so that certification becomes cheap at serving time.
+* **T1** (certificate loss): the same, plus $\\lambda\\,\\mathbb E_q\\log(1+\\Psi_q(\\emptyset)/\\tau_{\\rm ref})$ with
+  $\\lambda=0.1$, $\\tau_{\\rm ref}=0.01$, where $\\Psi_q(\\emptyset)$ is the AERA certificate of the *summary-only* answer
+  for query $q$ (no block read exactly), relative to the mean value norm, on 8×8 windows ($m=64$), for 64
+  random queries per image, head and layer.
+* **T2** (block-coherence loss): the same, plus $\\lambda\\,\\mathbb E_q\\,W_q/T_q$ with $\\lambda=1$, where $T_q$ is the
+  variance of the query's logits over all keys and $W_q$ the part of it inside the 8×8 blocks. The ratio
+  does not change when the logits are scaled, so it cannot be lowered by switching attention off.
 
-All runs: CPU (4 cores), 2 epochs, AdamW (lr 2e-3, wd 0.05, cosine, 100 warm-up steps), batch 64,
-random ±2 px shifts, seed 0. The regulariser value is logged for T0 too (not optimised), so the
-curves are comparable.
+Training always uses exact attention; the extra term only shapes the keys and queries. All runs: CPU,
+2 epochs, AdamW (lr 2e-3, wd 0.05, cosine, 100 warm-up steps), batch 64, random ±2 px shifts, seed 0.
+Both regulariser values are logged in the T2 runs; $\\Psi$ is logged in every run.
 '''),
     SETUP, COMMON,
     code('''
@@ -42,8 +44,8 @@ for m in MODELS:
     last = lg['steps'][-5:]
     rows.append(dict(model=m, dataset=dataset_of(m), lam=lg['args']['lam'], params=lg['params'],
                      test_acc=lg['test_acc'], test_loss=lg['test_loss'],
-                     final_reg=np.mean([r['reg'] for r in last]),
                      final_psi_rel=0.01 * (math.exp(np.mean([r['reg'] for r in last])) - 1),
+                     final_coherence=np.mean([r['coh'] for r in last]) if 'coh' in last[-1] else np.nan,
                      train_min=lg['train_time_s'] / 60))
 train_df = pd.DataFrame(rows).set_index('model'); train_df
 '''),
@@ -53,42 +55,57 @@ the mean value norm: the error AERA could *prove* without reading a single key i
 '''),
     code('''
 dsets = sorted(set(dataset_of(m) for m in MODELS))
-fig, axes = plt.subplots(len(dsets), 2, figsize=(9, 3.0 * len(dsets)), squeeze=False)
+fig, axes = plt.subplots(len(dsets), 3, figsize=(12, 3.0 * len(dsets)), squeeze=False)
 for i, ds in enumerate(dsets):
     for m in [m for m in MODELS if dataset_of(m) == ds]:
         st = logs[m]['steps']; x = [r['step'] for r in st]
         col = C[regime(m)]
         axes[i, 0].plot(x, [r['ce'] for r in st], color=col, label=LABEL[regime(m)])
         axes[i, 1].plot(x, [0.01 * (math.exp(r['reg']) - 1) for r in st], color=col, label=LABEL[regime(m)])
+        if 'coh' in st[-1]:
+            axes[i, 2].plot(x, [r['coh'] for r in st], color=col, label=LABEL[regime(m)])
     axes[i, 0].set(yscale='log', xlabel='step', ylabel='train cross-entropy', title=f'{ds}: task loss')
     axes[i, 1].set(yscale='log', xlabel='step', ylabel='Psi_rel (summary-only certificate)', title=f'{ds}: certificate of the coarse pass')
+    axes[i, 2].set(xlabel='step', ylabel='W/T (within-block share)', ylim=(0, 1), title=f'{ds}: block coherence (T2 runs)')
     axes[i, 1].legend()
 plt.tight_layout(); savefig(fig, 'nb02_training'); plt.show()
 '''),
     md('''
-## Does the attention matter?
+## Does the model still use its attention?
 
-If the classifier ignored attention, certifying it would be trivial. We replace the final attention
-output by the mean value (uniform attention) and by zero, and measure test accuracy on 2000 images.
+A regulariser can make certification cheap in a useless way: if every key gets the same score, attention
+is a plain average and the summary certifies it exactly. We therefore replace the final attention by
+uniform attention (mean of the values) and by zero, and measure test accuracy on 2000 images, together
+with the entropy of the final layer's attention divided by its maximum $\\ln 1024$ (1 means uniform) and
+the block-coherence ratio $W/T$ of the final layer on 8×8 windows (0 means scores constant inside every window).
 '''),
     code('''
 import torch.nn.functional as F
+from aera.regularizer import block_coherence
 abl = []
 for m in MODELS:
     model = load_model(m); x, y = load(dataset_of(m), False); x, y = x[:2000], y[:2000]
-    res = {}
+    res, ent, coh = {}, [], []
     with torch.no_grad():
         for name in ('exact', 'uniform', 'zero'):
             correct = 0
             for i in range(0, len(x), 250):
                 t = model.trunk(x[i:i+250]); q, k, v = model.final_qkv(t)
-                if name == 'exact': o = F.scaled_dot_product_attention(q, k, v)
+                if name == 'exact':
+                    o = F.scaled_dot_product_attention(q, k, v)
+                    if i < 500:
+                        p_ = torch.softmax(q @ k.transpose(-1, -2) / math.sqrt(q.shape[-1]), -1)
+                        ent.append((-(p_ * torch.log(p_.clamp_min(1e-30))).sum(-1) / math.log(k.shape[-2])).flatten())
+                        coh.append(block_coherence(q, k, 64, 1 / math.sqrt(q.shape[-1]), n_query=256).flatten())
                 elif name == 'uniform': o = v.mean(-2, keepdim=True).expand_as(v)
                 else: o = torch.zeros_like(v)
                 correct += int((model.head(t, o).argmax(1) == y[i:i+250]).sum())
             res[name] = correct / len(x)
-    abl.append(dict(model=m, **{f'acc_{k}': v for k, v in res.items()}))
-pd.DataFrame(abl).set_index('model')
+    abl.append(dict(model=m, **{f'acc_{k}': v for k, v in res.items()}, entropy_over_max_median=float(torch.cat(ent).median()),
+                    coherence_final_layer=float(torch.cat(coh).mean())))
+abl_df = pd.DataFrame(abl).set_index('model')
+abl_df.to_json(os.path.join(RES, 'attention_ablation.json'), orient='index', indent=1)
+abl_df.round(4)
 '''),
 ]
 
@@ -157,13 +174,13 @@ sel.sort_values(['model', 'layer', 'm', 'rank', 'tau_rel'], ascending=[True, Tru
 ## Where does AERA refine? Refinement maps
 
 For four test digits: number of 4×4 key blocks ($m=16$, $B=64$) each query must read exactly to meet
-$\\tau_{\\rm rel}=0.03$ in the final attention layer (AERA-M). Dark = more exact work. T0 vs T1 on the same
-inputs.
+$\\tau_{\\rm rel}=0.03$ in the final attention layer (AERA-M). Dark = more exact work. T0, T1 and T2 on the
+same inputs.
 '''),
     code('''
 from aera import build_summaries, aera_attention, token_map
 from aera.layout import block_map
-mn = [m for m in MODELS if m.startswith('mnist') and regime(m) in ('T0', 'T1')]
+mn = [m for m in MODELS if m.startswith('mnist') and regime(m) in ('T0', 'T1', 'T2')]
 x, y = load('mnist', False)
 ids = [3, 2, 1, 18]
 fig, axes = plt.subplots(len(mn) + 1, len(ids), figsize=(2.1 * len(ids), 2.1 * (len(mn) + 1)))
@@ -278,7 +295,7 @@ NB['05_long_context_decode'] = [
 
 The KV-cache setting: one query at a time against $n$ cached keys ($d=d_v=64$). Block summaries
 ($m=64$, rank 4) are built once per cache and reused by every later query. Each AERA query runs the
-packed `DecodeIndex`: two matrix-vector products over the summaries, a sort over $B=n/64$ blocks and
+packed `DecodeIndex`: a few matrix-vector products over the packed summaries, a sort over $B=n/64$ blocks and
 exact work only on the refined blocks. Single CPU thread, float32, median over repeats and 24
 queries. When more than half the blocks would be refined, AERA switches to one dense pass.
 
@@ -353,7 +370,7 @@ for m_, v in llm.items():
                              top_block_mass_median=r['top_block_mass_median']))
 from common import load_model, capture
 from aera.data import load
-for name in ('mnist_T0', 'mnist_T1', 'fashion_T0', 'fashion_T1'):
+for name in ('mnist_T0', 'mnist_T1', 'mnist_T2', 'fashion_T0', 'fashion_T1', 'fashion_T2'):
     if not os.path.exists(os.path.join('../runs', name, 'model.pt')): continue
     model = load_model(name); x, _ = load('fashion' if name.startswith('fashion') else 'mnist', False)
     _, layers = capture(model, x[:16]); q, k, v = layers[-1]

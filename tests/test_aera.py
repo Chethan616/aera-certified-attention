@@ -180,3 +180,41 @@ def test_decode_index_matches_dense():
         ex = exact_attention(q[None], K, V, s)[0]
         assert (out.double() - ex).norm() <= cert * (1 + 1e-3) + 1e-4
         assert R < n // m
+
+
+def test_oracle_range_bound_is_sound_and_cheaper():
+    """eta_override with the true within-block range (diagnostic used on the LLM cache) keeps the
+    certificate sound and never needs more blocks than the summary bound."""
+    gen = torch.Generator().manual_seed(11)
+    H, n, m, d = 2, 1024, 32, 16
+    cen = torch.randn(H, n // m, 1, d, generator=gen) * 2
+    K = (cen + 0.4 * torch.randn(H, n // m, m, d, generator=gen)).reshape(H, n, d)
+    V = torch.randn(H, n, d, generator=gen)
+    q = torch.randn(H, 64, d, generator=gen) * 1.5
+    s = 1 / math.sqrt(d)
+    summ = build_summaries(K, V, m)
+    x = s * (torch.einsum('hqd,hnd->hqn', q, K).reshape(H, 64, n // m, m) - torch.einsum('hqd,hbd->hqb', q, summ.c).unsqueeze(-1))
+    true_rng = x.abs().amax(-1)
+    cp_s = coarse_pass(q, summ, s, mode='M')
+    cp_o = coarse_pass(q, summ, s, mode='M', eta_override=true_rng)
+    assert torch.all(true_rng <= cp_s.eta * (1 + 1e-12))
+    Zex, Nex = exact_block_sums(q, K, V, summ, s, cp_o.shift)
+    ex = exact_attention(q, K, V, s)
+    for tau in (1e-2, 1e-1):
+        ref_o, R_o = select_by_tolerance(cp_o, tau)
+        _, R_s = select_by_tolerance(cp_s, tau)
+        out, cert, _ = combine(cp_o, ref_o, Zex, Nex, summ.mu)
+        assert torch.all((out - ex).norm(dim=-1) <= cert * (1 + 1e-7) + 1e-10)
+        assert torch.all(R_o <= R_s)
+
+
+def test_block_coherence_scale_invariant_and_zero_for_block_constant_keys():
+    from aera.regularizer import block_coherence
+    gen = torch.Generator().manual_seed(5)
+    q = torch.randn(2, 128, 8, generator=gen)
+    k = torch.randn(2, 128, 8, generator=gen)
+    r1 = block_coherence(q, k, 16, 0.3, n_query=128, generator=torch.Generator().manual_seed(0))
+    r2 = block_coherence(5 * q, k, 16, 0.3, n_query=128, generator=torch.Generator().manual_seed(0))
+    assert torch.allclose(r1, r2, atol=1e-6) and torch.all((r1 >= 0) & (r1 <= 1))
+    kc = torch.randn(2, 8, 1, 8, generator=gen).expand(2, 8, 16, 8).reshape(2, 128, 8)
+    assert block_coherence(q, kc, 16, 0.3, n_query=32).abs().max() < 1e-9

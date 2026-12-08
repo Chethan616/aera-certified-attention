@@ -57,3 +57,23 @@ def certificate_surrogate(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, m: 
 
 def certificate_loss(psi_rel: torch.Tensor, tau_ref: float = 0.01) -> torch.Tensor:
     return torch.log1p(psi_rel / tau_ref).mean()
+
+
+def block_coherence(q: torch.Tensor, k: torch.Tensor, m: int, s: float, n_query: int = 64,
+                    generator=None, eps: float = 1e-6) -> torch.Tensor:
+    """Share of the logit variance that lies inside blocks, for a random subset of queries.
+
+    For query q with logits z_j = s q.k_j:   W = sum_b sum_{j in b} (z_j - mean_b z)^2,
+    T = sum_j (z_j - mean z)^2, and the ratio W / T is in [0, 1]. It is 0 when every block is
+    constant in the query's direction (then eta_b = Q_b = 0 and the certificate vanishes) and does
+    not change when all logits are scaled, so unlike Psi it gives no reward for switching attention
+    off (all logits equal). Returns (..., n_query).
+    """
+    *lead, n, d = k.shape
+    B = n // m
+    idx = torch.randperm(n, generator=generator, device=q.device)[:n_query]
+    z = s * torch.einsum('...qd,...nd->...qn', q[..., idx, :], k)
+    zb = z.reshape(*z.shape[:-1], B, m)
+    W = (zb - zb.mean(-1, keepdim=True)).pow(2).sum((-1, -2))
+    T = (z - z.mean(-1, keepdim=True)).pow(2).sum(-1)
+    return W / (T + eps)

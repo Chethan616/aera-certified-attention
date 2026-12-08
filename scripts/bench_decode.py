@@ -1,7 +1,7 @@
 """E6 long-context single-query decoding (KV-cache setting): wall-clock of exact attention vs AERA.
 
 Summaries are built once per key set (amortised over all future queries, as for a KV cache), and
-each query is answered with the packed float32 DecodeIndex: two matrix-vector products, a sort over
+each query is answered with the packed float32 DecodeIndex: a few matrix-vector products, a sort over
 B blocks, and exact work only on the refined blocks.
 
 Key families (d = dv = 64, block m = 64, rank r = 4):

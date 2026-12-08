@@ -56,8 +56,10 @@ It proved the bounds and checked them on synthetic data.
 It did not train a model, did not measure time, and listed certificate-aware training as the open question that mattered most.
 
 Version~1 is the first implementation.
-We were asked not to validate on the DFUC data yet, so v1 uses MNIST and Fashion-MNIST: small enough to train on the four CPU cores we had, and large enough (1024 tokens per image) for attention to be the dominant cost of the network.
-This note records what v1 contains, what we measured, and what surprised us.
+We were asked not to validate on the DFUC data yet, so v1 uses MNIST and Fashion-MNIST.
+They are small enough to train on the four CPU cores we had, and with 1024 tokens per image the attention layers still have real work to do.
+To check whether the method transfers, we also ran it on synthetic long caches and on the cache of a small pretrained language model.
+This note records what v1 contains, what we measured, and what we did not expect.
 Proofs of the Review-I results are not repeated; the one new theorem (\cref{thm:global}) is proved here.
 
 %=====================================================================
@@ -79,12 +81,12 @@ The \texttt{aera} package (PyTorch) has six parts.
 \begin{description}[nosep,leftmargin=1em]
 \item[\texttt{summaries}] block statistics, either full $d\times d$ moments or rank-$r$ factors with the first discarded eigenvalue and singular value, so truncation is part of the bound.
 \item[\texttt{certify}] range bounds (ball, box, principal box), the sandwich, the coarse pass, optimal selection, and the combination of exact and approximated blocks with the a-posteriori certificate. The numerator estimate is kept in factored form, so the coarse pass never stores a value vector per (query, block) pair; this cut memory by an order of magnitude at $m=16$.
-\item[\texttt{attention}] batched evaluation, the two baselines (top-$k$ block dropping, zero-order compensation), a cost model in multiply-adds, and \texttt{DecodeIndex}, a packed float32 index for single-query decoding whose summary pass is two matrix-vector products.
+\item[\texttt{attention}] batched evaluation, the two baselines (top-$k$ block dropping, zero-order compensation), a cost model in multiply-adds, and \texttt{DecodeIndex}, a packed float32 index for single-query decoding whose summary pass is a few matrix-vector products over packed arrays.
 \item[\texttt{decision}] certified decisions with global allocation (\cref{sec:decision}).
 \item[\texttt{regularizer}] the certificate-aware training loss (\cref{sec:t1}).
 \item[\texttt{model}, \texttt{layout}] CertViT and Morton ordering.
 \end{description}
-\Params{}-parameter models, 24 unit tests (soundness of every bound in every mode, optimality of the selection against brute force, the decision bound, gradients of the loss), five executed notebooks and five benchmark scripts.
+Around the library are 26 unit tests (soundness of every bound in every mode, optimality of the selection against brute force, the decision bound, gradients of the loss), five benchmark scripts and five executed notebooks.
 
 \subsection{Morton order: one layout, every block size}
 Tokens of the $32\times32$ feature map are stored in Morton (Z-) order.
@@ -118,23 +120,34 @@ The set of read items only grows, so nothing is recomputed, and exact attention 
 
 \subsection{Certificate-aware training}\label{sec:t1}
 How many blocks must be read depends on the learned keys and values, not on the algorithm.
-The Review-I dossier proposed to train for cheap certification; v1 implements it.
+The Review-I dossier proposed to train for cheap certification, and v1 tries two losses.
+Training uses exact attention in both; the extra term only shapes the keys and queries.
+
+\paragraph{T1: the certificate itself.}
 For 64 random queries per image, head and layer, we compute the summary-only certificate $\Psi_q=\sum_bg_b/D_0$ (no block read, ball and box range bounds, full moments, $m=64$) relative to the mean value norm, and add
 \[
-\mathcal L=\mathcal L_{\mathrm{CE}}+\lambda\,\mathbb E_q\log\bigl(1+\Psi_q/\tau_{\mathrm{ref}}\bigr),\qquad \tau_{\mathrm{ref}}=0.01 .
+\mathcal L_{\mathrm{T1}}=\mathcal L_{\mathrm{CE}}+\lambda\,\mathbb E_q\log\bigl(1+\Psi_q/\tau_{\mathrm{ref}}\bigr),\qquad \lambda=0.1,\ \tau_{\mathrm{ref}}=0.01 .
 \]
 The logarithm keeps the term bounded when $\Psi$ is huge early in training.
-Training still uses exact attention.
-We call ordinary training T0 and training with this term T1.
+This loss has a cheap minimiser that we did not anticipate: if every key gets the same score, attention is a plain average, every block is certified exactly, and $\Psi=0$ (\cref{sec:res-train}).
+
+\paragraph{T2: block coherence.}
+For the same sampled queries, let $T_q=\sum_j(z_j-\bar z)^2$ be the spread of the logits $z_j=s\,q^\top k_j$ over all keys and $W_q=\sum_b\sum_{j\in b}(z_j-\bar z_b)^2$ the part of it inside blocks. We add
+\[
+\mathcal L_{\mathrm{T2}}=\mathcal L_{\mathrm{CE}}+\lambda\,\mathbb E_q\,W_q/T_q,\qquad\lambda=1 .
+\]
+The ratio is zero when every block is constant in the query's direction, which is exactly when $\eta_b$ and $Q_b$ vanish and the certificate is free, and it does not change when the logits are scaled.
+Switching attention off therefore gains nothing: the loss asks for scores that vary between blocks and not inside them.
+Both $W_q$ and $T_q$ are quadratic forms in $q$ ($W_q=s^2q^\top\bigl(\sum_bS_b\bigr)q$), so the term costs one matrix product per sampled query.
+We call ordinary training T0.
 
 %=====================================================================
 \section{Setup}
 %=====================================================================
 \paragraph{Model.} CertViT: $32\times32$ input (28$\times$28 images zero-padded) $\to$ two $3\times3$ convolutions (receptive field $5\times5$) $\to$ 1024 tokens of width 64 in Morton order with learned positions $\to$ one pre-LN transformer block (4 heads, $d_h=16$, MLP ratio 2) $\to$ a final pre-LN attention layer without MLP $\to$ mean pool, BatchNorm, linear.
-Attention is about two thirds of a training step.
 
 \paragraph{Training.} CPU (4 cores), 2 epochs, AdamW (learning rate $2\times10^{-3}$, weight decay 0.05, cosine schedule, 100 warm-up steps), batch 64, random shifts of up to 2 pixels, seed 0.
-T1 uses $\lambda=0.1$; one extra MNIST run uses $\lambda=0.02$.
+T1 uses $\lambda=0.1$ and T2 uses $\lambda=1$; we did not tune either.
 
 \paragraph{Serving.} Block sizes $m=64$ ($8\times8$ windows, $B=16$) and $m=16$ ($4\times4$, $B=64$); full or rank-4 summaries.
 Tolerances are relative: $\tau=\tau_{\mathrm{rel}}\cdot\overline{\norm{v-\mu}}$ per image and head.

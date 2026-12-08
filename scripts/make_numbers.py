@@ -52,8 +52,8 @@ def times(x):
 def main():
     M = {}
     # ---------------------------------------------------------------- training
-    for run, tag in [('mnist_T0', 'MnistTzero'), ('mnist_T1', 'MnistTone'), ('mnist_T1_l002', 'MnistToneLow'),
-                     ('fashion_T0', 'FashionTzero'), ('fashion_T1', 'FashionTone')]:
+    for run, tag in [('mnist_T0', 'MnistTzero'), ('mnist_T1', 'MnistTone'), ('mnist_T2', 'MnistTtwo'),
+                     ('fashion_T0', 'FashionTzero'), ('fashion_T1', 'FashionTone'), ('fashion_T2', 'FashionTtwo')]:
         p = os.path.join(RUNS, run, 'train_log.json')
         lg = json.load(open(p)) if os.path.exists(p) else None
         M['Acc' + tag] = pct(lg['test_acc'], 2) if lg else NA
@@ -61,12 +61,25 @@ def main():
             import math
             last = lg['steps'][-5:]
             reg = sum(r['reg'] for r in last) / len(last)
-            M['CoarseCert' + tag] = num(0.01 * (math.exp(reg) - 1), 2)
+            M['CoarseCert' + tag] = sci(0.01 * (math.exp(reg) - 1))
+            if 'coh' in last[-1]:
+                M['Coh' + tag] = num(sum(r['coh'] for r in last) / len(last), 3)
             M['TrainMin' + tag] = f"{lg['train_time_s'] / 60:.0f}"
         else:
             M['CoarseCert' + tag] = M['TrainMin' + tag] = NA
         if lg:
             M['Params'] = big(lg['params'])
+
+    abl = jload('attention_ablation.json')
+    if abl:
+        for run, tag in [('mnist_T0', 'MnistTzero'), ('mnist_T1', 'MnistTone'), ('mnist_T2', 'MnistTtwo'),
+                         ('fashion_T0', 'FashionTzero'), ('fashion_T1', 'FashionTone'), ('fashion_T2', 'FashionTtwo')]:
+            if run in abl:
+                M['AblExact' + tag] = pct(abl[run]['acc_exact'], 1)
+                M['AblUniform' + tag] = pct(abl[run]['acc_uniform'], 1)
+                M['AblZero' + tag] = pct(abl[run]['acc_zero'], 1)
+                M['Ent' + tag] = num(abl[run]['entropy_over_max_median'], 3)
+                M['CohTest' + tag] = num(abl[run].get('coherence_final_layer'), 2)
 
     # ---------------------------------------------------------------- synthetic (notebook 01)
     syn = jload('synthetic_tightness.json')
@@ -93,7 +106,7 @@ def main():
     # ---------------------------------------------------------------- E1 / E2
     total_q, total_v, max_ratio = 0, 0, 0.0
     e1 = {}
-    for run in ('mnist_T0', 'mnist_T1', 'mnist_T1_l002', 'fashion_T0', 'fashion_T1'):
+    for run in ('mnist_T0', 'mnist_T1', 'mnist_T2', 'fashion_T0', 'fashion_T1', 'fashion_T2'):
         r = jload(f'attention_{run}.json')
         if not r:
             continue
@@ -109,8 +122,8 @@ def main():
                     and row['m'] == m and row['rank'] == rank):
                 return row[field]
 
-    for run, tag in [('mnist_T0', 'Tzero'), ('mnist_T1', 'Tone'), ('mnist_T1_l002', 'ToneLow'),
-                     ('fashion_T0', 'FTzero'), ('fashion_T1', 'FTone')]:
+    for run, tag in [('mnist_T0', 'Tzero'), ('mnist_T1', 'Tone'), ('mnist_T2', 'Ttwo'),
+                     ('fashion_T0', 'FTzero'), ('fashion_T1', 'FTone'), ('fashion_T2', 'FTtwo')]:
         for tau, tt in [(0.1, 'Hi'), (0.03, 'Mid'), (0.01, 'Lo'), (0.003, 'VLo')]:
             M[f'{tag}Ref{tt}'] = pct(e1v(run, 1, tau))
             M[f'{tag}RefLayerOne{tt}'] = pct(e1v(run, 0, tau))
@@ -134,7 +147,7 @@ def main():
             if row['m'] == m and row['R'] == R and row['method'] == meth:
                 return row.get(field)
 
-    for run, tag in [('mnist_T0', ''), ('fashion_T0', 'F')]:
+    for run, tag in [('mnist_T0', ''), ('fashion_T0', 'F'), ('mnist_T2', 'Ttwo'), ('fashion_T2', 'FTtwo')]:
         for R, rt in [(1, 'One'), (2, ''), (4, 'Four')]:
             for meth, mt in [('topk_drop', 'Topk'), ('zero_order', 'Zero'), ('aeraT', 'AeraT'), ('aeraM', 'AeraM'),
                              ('aeraT_questsel', 'AeraTq')]:
@@ -150,7 +163,7 @@ def main():
     # ---------------------------------------------------------------- E3 / E4
     sound_fail, dec_imgs = 0, 0
     for run, tag in [('mnist_T0', ''), ('mnist_T1', 'Tone'), ('fashion_T0', 'F'), ('fashion_T1', 'FTone'),
-                     ('mnist_T1_l002', 'ToneLow')]:
+                     ('mnist_T2', 'Ttwo'), ('fashion_T2', 'FTtwo')]:
         r = jload(f'decision_{run}.json')
         if not r:
             continue
@@ -201,6 +214,9 @@ def main():
             M[f'DecSpeed{kt}Loose'] = times(dv(kind, nmax, 0.05, 'speedup'))
             M[f'DecBytes{kt}'] = pct(dv(kind, nmax, 0.01, 'bytes_read_frac'))
             M[f'DecRef{kt}'] = pct(dv(kind, nmax, 0.01, 'refined_frac'))
+            M[f'DecBytes{kt}Loose'] = pct(dv(kind, nmax, 0.05, 'bytes_read_frac'))
+            M[f'DecRef{kt}Loose'] = pct(dv(kind, nmax, 0.05, 'refined_frac'))
+            M[f'DecAeraMs{kt}Loose'] = num(dv(kind, nmax, 0.05, 'aera_ms'), 2)
             M[f'DecExactMs{kt}'] = num(dv(kind, nmax, 0.01, 'exact_ms'), 2)
             M[f'DecAeraMs{kt}'] = num(dv(kind, nmax, 0.01, 'aera_ms'), 2)
             M[f'DecSpeed{kt}Small'] = times(dv(kind, min(r['n'] for r in rows), 0.01, 'speedup'))
@@ -209,6 +225,7 @@ def main():
         total_v += sum(r['violations'] for r in rows)
         M['DecSummaryFrac'] = pct(rows[0]['summary_bytes'] / rows[0]['kv_bytes'])
         M['DecNmin'] = big(min(r['n'] for r in rows))
+        M['DecBuildS'] = num(max(r['build_s'] for r in rows), 1)
     # ---------------------------------------------------------------- LLM (Qwen2.5-0.5B)
     llm_q, llm_v = 0, 0
     for mm, mt in ((64, ''), (16, 'Sixteen')):
@@ -245,6 +262,7 @@ def main():
     sp = jload('spread_comparison.json')
     if sp:
         for key, tag in (('CertViT mnist_T0, final layer, m=64', 'MnistTzero'), ('CertViT mnist_T1, final layer, m=64', 'MnistTone'),
+                         ('CertViT mnist_T2, final layer, m=64', 'MnistTtwo'), ('CertViT fashion_T2, final layer, m=64', 'FashionTtwo'),
                          ('CertViT fashion_T0, final layer, m=64', 'FashionTzero'), ('CertViT fashion_T1, final layer, m=64', 'FashionTone'),
                          ('synthetic clustered keys, m=64', 'Clustered')):
             if key in sp:
@@ -264,7 +282,8 @@ def main():
     import glob
     import re
     prefixes = ('Dec', 'Llm', 'Acc', 'EB', 'FEB', 'Tzero', 'Tone', 'FTzero', 'FTone', 'Syn', 'Total', 'Spread',
-                'Bound', 'CoarseCert', 'Train', 'Params', 'Max', 'All', 'Flip', 'FFlip', 'FDec', 'ToneDec', 'FToneDec', 'ToneLow')
+                'Bound', 'CoarseCert', 'Train', 'Params', 'Max', 'All', 'Flip', 'FFlip', 'FDec', 'ToneDec', 'FToneDec', 'Ttwo', 'FTtwo', 'Coh',
+                'Abl', 'Ent')
     for tex in glob.glob(os.path.join(ROOT, 'report', '*.tex')) + glob.glob(os.path.join(ROOT, 'patent', '*.tex')):
         if tex.endswith('numbers.tex'):
             continue

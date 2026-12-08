@@ -13,7 +13,7 @@ TEXT, TEXT2, GRID = '#191919', '#666666', '#e6e6e6'
 C = {
     'aeraT': SLOTS[0], 'aeraM': SLOTS[1], 'zero_order': SLOTS[2], 'topk_drop': SLOTS[3],
     'taylor': SLOTS[4], 'aeraT_questsel': SLOTS[5],
-    'T0': SLOTS[0], 'T1': SLOTS[1], 'T1_l002': SLOTS[2],
+    'T0': SLOTS[0], 'T1': SLOTS[1], 'T2': SLOTS[2],
     'global': SLOTS[0], 'uniform': SLOTS[1],
     'clustered': SLOTS[0], 'smooth': SLOTS[1], 'gaussian': SLOTS[2],
     'layer0': SLOTS[0], 'layer1': SLOTS[1],
@@ -21,7 +21,7 @@ C = {
 LABEL = {
     'aeraT': 'AERA-T', 'aeraM': 'AERA-M', 'zero_order': 'zero-order comp.', 'topk_drop': 'top-k drop',
     'taylor': 'Taylor-remainder cert.', 'aeraT_questsel': 'AERA-T, score selection',
-    'T0': 'T0 (exact training)', 'T1': 'T1 (cert-aware, lam=0.1)', 'T1_l002': 'T1 (cert-aware, lam=0.02)',
+    'T0': 'T0 (exact training)', 'T1': 'T1 (certificate loss)', 'T2': 'T2 (block-coherence loss)',
     'global': 'global allocation', 'uniform': 'uniform tolerance',
 }
 

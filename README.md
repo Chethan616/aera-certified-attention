@@ -14,7 +14,7 @@ not publish the method (paper, preprint, public talk) before a provisional appli
 | | |
 |---|---|
 | `aera/` | the library (PyTorch): block summaries, sandwich certificate, optimal selection with exact fallback, decision certificates with global allocation, certificate-aware loss, CertViT model, Morton layout, packed decode index |
-| `tests/` | 24 unit tests (`python -m pytest -q tests`) |
+| `tests/` | 26 unit tests (`python -m pytest -q tests`) |
 | `scripts/` | training (`train.py`) and benchmarks (`bench_attention.py`, `bench_decision.py`, `bench_decode.py`, `bench_llm.py`), `make_numbers.py` |
 | `notebooks/` | five executed notebooks, built by `notebooks/_build.py` |
 | `results/` | every benchmark output as JSON |

@@ -17,7 +17,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .layout import morton_permutation
-from .regularizer import certificate_surrogate
+from .regularizer import block_coherence, certificate_surrogate
 
 
 class MHA(nn.Module):
@@ -28,7 +28,8 @@ class MHA(nn.Module):
         self.proj = nn.Linear(dim, dim)
         self.reg_m: Optional[int] = None      # block size used by the certificate regulariser
         self.reg_queries = 64
-        self.reg_value: Optional[torch.Tensor] = None
+        self.reg_value: Optional[torch.Tensor] = None   # Psi_rel of sampled queries (certificate loss)
+        self.coh_value: Optional[torch.Tensor] = None   # within-block share of logit variance
         self.backend: Optional[Callable] = None   # (q, k, v) -> o ; None = exact SDPA
         self.capture: Optional[dict] = None
 
@@ -45,6 +46,7 @@ class MHA(nn.Module):
         if self.training and self.reg_m:
             self.reg_value = certificate_surrogate(q, k, v, self.reg_m, 1.0 / math.sqrt(self.dh),
                                                    n_query=self.reg_queries)
+            self.coh_value = block_coherence(q, k, self.reg_m, 1.0 / math.sqrt(self.dh), n_query=self.reg_queries)
         if self.capture is not None:
             self.capture['q'], self.capture['k'], self.capture['v'] = q.detach(), k.detach(), v.detach()
         if self.backend is not None:
@@ -121,6 +123,12 @@ class CertViT(nn.Module):
         if not vals:
             return torch.zeros(())
         return torch.stack([torch.log1p(v / tau_ref).mean() for v in vals]).mean()
+
+    def coherence_loss(self):
+        vals = [a.coh_value for a in self.attn_modules() if a.coh_value is not None]
+        if not vals:
+            return torch.zeros(())
+        return torch.stack([v.mean() for v in vals]).mean()
 
     # ---- affine head in float64 for the decision certificate
     @torch.no_grad()

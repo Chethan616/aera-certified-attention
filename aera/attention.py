@@ -117,7 +117,7 @@ def zero_order_attention(q, K, V, summ: BlockSummaries, s: float, budget: int):
 # ----------------------------------------------------------------------------- fast decode path
 class DecodeIndex:
     """Packed float32 summaries for one head and one key set, laid out so the whole coarse pass is
-    two matrix-vector products plus O(B r) elementwise work. Intended for wall-clock measurement of
+    four matrix-vector products plus O(B r) elementwise work. Intended for wall-clock measurement of
     single-query decoding over long contexts (the KV-cache setting)."""
 
     def __init__(self, K: torch.Tensor, V: torch.Tensor, m: int, rank: int = 4, dtype=torch.float32,
