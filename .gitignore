@@ -22,3 +22,9 @@ __pycache__/
 *.blg
 *.synctex.gz
 ~$*.pptx
+*.fls
+*.fdb_latexmk
+.ipynb_checkpoints/
+runs/_smoke/
+runs/*_pid
+.pytest_cache/

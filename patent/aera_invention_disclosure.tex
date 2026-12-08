@@ -1,0 +1,209 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{xspace}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=green!40!black,urlcolor=blue!60!black]{hyperref}
+\usepackage[capitalise]{cleveref}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+\newcommand{\AERA}{\textsc{Aera}}
+\input{../report/numbers}
+
+\title{Invention disclosure (draft for a patent agent)\\[4pt]
+\large Certified adaptive attention: summary-only error bounds, certificate-driven selective memory access, and decision-level certification for neural network inference}
+\author{M.\ Chethan Krishna \quad R.\ Phanindra Sanjay \quad S.\ Gopi Adithya Vardhan Reddy}
+\date{Draft of 8 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{center}
+\fbox{\parbox{0.92\textwidth}{\small
+\textbf{Confidential.} This draft is for discussion with a registered Indian patent agent or attorney. It is not legal advice and has not been reviewed by one.
+Do not publish it, present it, upload it to a public repository or preprint server, or submit a paper describing the method before a provisional application is on file (\cref{sec:filing}).
+The source repository is private as of this draft and should stay private until filing.}}
+\end{center}
+
+\tableofcontents
+
+\section{Inventors and record of conception}
+Inventors: M.\ Chethan Krishna, R.\ Phanindra Sanjay, S.\ Gopi Adithya Vardhan Reddy.
+The core certificate (sandwich bound, summary-only range bounds, optimal one-shot selection with exact fallback) is recorded in the team's Review-I research dossier of 2 December 2026, which is in the private project repository (first commit \texttt{27075b3}).
+The decision-level allocation, the certificate-aware training loss, the multi-scale token layout and the packed decode index described here were implemented and measured in version~1 on 8 December 2026.
+Because this is a capstone project, the inventors should check their institution's intellectual-property policy before filing; it may give the institution rights in the invention or require a disclosure to its IPR cell.
+
+\section{Field}
+Machine learning hardware and software, specifically the computation of the attention operation of transformer neural networks during inference, on processors with a memory hierarchy (on-chip SRAM or cache, device memory, host memory).
+
+\section{Technical problem}
+A transformer layer computes, for each query vector $q$ and $n$ stored key and value vectors $k_j,v_j$,
+\[
+o^\star(q)=\frac{\sum_j e^{s\,q^\top k_j}\,v_j}{\sum_j e^{s\,q^\top k_j}}, \qquad s=1/\sqrt d .
+\]
+Each query must read every key and value from memory. In long-context language models and high-resolution vision models, this memory traffic and the $n$ dot products per query dominate inference time and energy; during autoregressive decoding the stored keys and values (the KV cache) often do not fit in fast memory.
+
+Approximate methods skip most keys (sparse or block-sparse attention), replace skipped keys by summaries (compensated attention), or sample them.
+Each of them changes the output by an amount that is not known at run time.
+Earlier deterministic bounds need every attention score, which removes the saving; cheaper bounds hold only with some probability, so on some inputs the output is silently wrong.
+For safety-relevant uses (medical imaging, for example) an operator cannot tell whether an approximate answer differs from the exact one.
+
+The problem solved is to compute attention while \emph{reading only part of the stored keys and values}, and to \emph{guarantee, for every input}, either a user-chosen error tolerance on the attention output or that a downstream decision (a predicted class) equals the decision the network would make with exact attention.
+
+\section{Summary of the invention}
+\begin{enumerate}[label=(\Alph*)]
+\item \textbf{Block summaries.} Stored keys and values are grouped into blocks (spatial windows, contiguous chunks or clusters). For each block a fixed-size summary is computed once: centroid, a second-moment matrix of key deviations (or a rank-$r$ factor plus its first discarded eigenvalue), a key/value cross-moment (or rank-$r$ factor plus first discarded singular value), the mean value, a maximum value-deviation norm, and range descriptors (ball radius, per-coordinate box, principal-box half-widths and residual radius).
+\item \textbf{Summary-only certificate.} For a query, every block's contribution to both the numerator and the denominator of attention is estimated from its summary, together with a certified radius obtained from a two-sided exponential inequality (the \emph{sandwich}); no individual key is read.
+\item \textbf{Certificate-driven selective access with fallback.} Blocks are sorted by a weight derived from the certified radii. The processor fetches from memory and computes exactly only the shortest prefix of that order for which a guaranteed bound on the output error falls below the tolerance; this choice is provably optimal for the bound. If the prefix exceeds a budget, exact attention is computed. The output therefore satisfies the tolerance for every input, and an a-posteriori certificate is returned with it.
+\item \textbf{Decision-level certification with global allocation.} When the attention output feeds an affine classifier head, per-query certificates are converted into a bound on every logit difference. Refinement is allocated across all (query, head, block) items of a layer with one global sort, and continues until the bound is below the classification margin; the predicted class is then provably identical to the class under exact attention.
+\item \textbf{Certificate-aware training.} A differentiable form of the summary-only certificate is added to the training loss so that the trained network's keys and values can be certified with fewer exact reads.
+\item \textbf{Multi-scale layout and packed index.} Tokens of a 2-D feature map are stored in Morton (Z-) order, so every aligned square window of side $2^k$ is a contiguous run of memory and one layout serves several block sizes. For decoding, the summaries are packed so that the whole summary pass is two matrix-vector products.
+\end{enumerate}
+
+\section{Technical effect}\label{sec:effect}
+The method changes how the processor uses its memory hierarchy and arithmetic units, and its output carries a guarantee that a skipped computation did not change the result beyond a stated bound.
+Measured effects in version~1 (details in \cref{sec:evidence}):
+\begin{itemize}[nosep]
+\item \textbf{Memory traffic.} In single-query decoding over \DecNmax{} cached keys with locally structured keys, AERA read \DecBytesSmooth{} of the key/value bytes per query (summaries included), with a certified error bound below the tolerance.
+\item \textbf{Latency.} On one CPU core the same setting ran \DecSpeedSmooth{}$\times$ faster than exact attention (\DecSpeedClust{}$\times$ for clustered keys).
+\item \textbf{Fidelity guarantee.} Over \TotalQueriesM{} million attention queries of trained networks, the true error never exceeded the certificate (\TotalViolations{} violations). Every test decision served through the decision-level procedure was identical to the exact network's decision, and each was accompanied by a proof.
+\item \textbf{Adaptivity instead of silent failure.} On unstructured (adversarial) keys the method detects that it cannot certify cheaply and computes exactly, so its cost rises but its output stays within the tolerance.
+\end{itemize}
+These are effects on the functioning of the computing system (fewer memory transfers and arithmetic operations, bounded numerical deviation of a hardware computation), which is the kind of technical contribution relevant to Section~3(k) of the Patents Act, 1970 (\cref{sec:filing}).
+
+\section{Detailed description}
+\subsection{Notation and block summaries}
+Fix a reference value $\mu$ (the mean value) and write $u_j=v_j-\mu$. Partition stored tokens into $B$ blocks of $m$ tokens. For block $b$:
+\begin{align*}
+c_b&=\tfrac1m\textstyle\sum_{j\in b}k_j, & \Delta_j&=k_j-c_b, & S_b&=\textstyle\sum_{j\in b}\Delta_j\Delta_j^\top, & C_b&=\textstyle\sum_{j\in b}\Delta_j w_j^\top,\\
+\bar u_b&=\tfrac1m\textstyle\sum_{j\in b}u_j, & w_j&=u_j-\bar u_b, & \omega_b&=\max_{j\in b}\norm{w_j}, & U_\infty&=\max_j\norm{u_j}.
+\end{align*}
+Range descriptors: $\rho_b=\max_j\norm{\Delta_j}$, $\beta_{b,i}=\max_j|\Delta_{j,i}|$, and for the top-$r$ eigenvectors $U_b$ of $S_b$: $A_{b,k}=\max_j|(U_b^\top\Delta_j)_k|$ and $\rho_b^\perp=\max_j\norm{(I-U_bU_b^\top)\Delta_j}$.
+With rank-$r$ storage, $S_b$ and $C_b$ are replaced by their top-$r$ factors and the first discarded eigenvalue $\lambda_{b,r+1}$ and singular value $\sigma_{b,r+1}$ are stored, so that truncation is also bounded.
+
+\subsection{Range bound and exponential sandwich}
+For query $q$, $a_b=s\,q^\top c_b$ and $x_j=s\,q^\top\Delta_j$ (so $\sum_{j\in b}x_j=0$), $Q_b=\sum_jx_j^2=s^2q^\top S_bq$.
+A bound $\eta_b\ge\max_j|x_j|$ is computed from summaries only as
+$\eta_b=s\min\{\norm q\rho_b,\ \sum_i|q_i|\beta_{b,i},\ \sum_k|(U_b^\top q)_k|A_{b,k}+\norm{(I-U_bU_b^\top)q}\rho_b^\perp\}$.
+With $\varphi(t)=(e^t-1-t)/t^2$, which is increasing on $\R$,
+\[
+m+\varphi(-\eta_b)Q_b\ \le\ \sum_{j\in b}e^{x_j}\ \le\ m+\varphi(\eta_b)Q_b .
+\]
+Any estimate $\hat z_b$ in this interval (the midpoint, or the second-order value $m+Q_b/2$) is certified with radius $\varepsilon^Z_b=\max\{\overline z_b-\hat z_b,\hat z_b-\underline z_b\}$; the numerator estimate $\hat n_b=\bar u_b\hat z_b+s\,C_b^\top q$ is certified with $\varepsilon^N_b=\norm{\bar u_b}\varepsilon^Z_b+\varphi(\eta_b)\,\omega_bQ_b$ (plus truncation terms at rank $r$).
+
+\subsection{Selection, output certificate and fallback}
+Let $g_b=e^{a_b}(\varepsilon^N_b+U_\infty\varepsilon^Z_b)$ and $D_0=\sum_be^{a_b}\underline z_b$. For any set $E$ of blocks computed exactly, the output $\hat o$ satisfies
+$\norm{\hat o-o^\star}\le\sum_{b\notin E}g_b/D_0$.
+This bound is a sum over unread blocks, so the $R$ blocks with the largest $g_b$ minimise it for every $R$; the smallest sufficient $R$ is found with one sort. If $R$ exceeds a budget, exact attention is used. A tighter a-posteriori certificate $(E_N+U_\infty E_Z)/\widehat Z$ is returned with the output.
+
+\subsection{Decision-level certification and global allocation}
+In a network whose attention output $o_{t,h}$ (token $t$, head $h$) reaches the logits through affine maps, logits $=A\,\frac1n\sum_t(x_t+\sum_hW_o^ho_{t,h}+b)+\text{const}$, every logit difference satisfies
+\[
+\bigl|(\hat y_c-\hat y_k)-(y^\star_c-y^\star_k)\bigr|\le\sum_hL_{ckh}\,\tfrac1n\textstyle\sum_t\mathrm{cert}_{t,h},\qquad L_{ckh}=\norm{(A_c-A_k)W_o^h}.
+\]
+The decision is certified when this is below $\hat y_{\rm top}-\hat y_k$ for every $k$.
+Since each $\mathrm{cert}_{t,h}$ is bounded by a sum over unread blocks, the decision bound is bounded by the sum of nonnegative item weights $\pi_{t,h,b}=w_h\,g_{t,h,b}/(n D_{0,t,h})$ over unread (query, head, block) items, with $w_h=\max_{k}L_{\mathrm{top},k,h}/(\hat y_{\rm top}-\hat y_k)$.
+One sort over all items of the layer gives the optimal reading order for this bound. Refinement proceeds along that order with a target that halves until an a-posteriori check passes; the set of read items only grows, so no work is repeated, and exact attention is the last step.
+
+\subsection{Certificate-aware training}
+During training, for sampled queries, the summary-only certificate $\Psi_q=\sum_bg_b/D_0$ is computed differentiably (ball and box range bounds, full moments), normalised by the mean value norm, and the loss $\lambda\,\mathbb E_q\log(1+\Psi_q/\tau_{\rm ref})$ is added to the task loss. Training still uses exact attention.
+
+\subsection{System embodiment}
+\Cref{fig:system} shows a hardware arrangement. Summaries reside in fast memory; full key/value blocks reside in slower memory. A certificate unit evaluates the summary pass and the sort, and a fetch unit transfers only the selected blocks. The same flow runs as software on a CPU or GPU, as in version~1.
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=7mm and 10mm, box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, font=\small, inner sep=4pt}, >=Stealth]
+\node[box] (q) {query $q$\\(per head)};
+\node[box, right=of q] (sp) {summary pass\\$a_b,\eta_b,\hat z_b,\hat n_b,\varepsilon_b$};
+\node[box, right=of sp] (sel) {sort by $g_b$,\\choose prefix $R$};
+\node[box, below=of sel] (fetch) {fetch unit:\\read $R$ blocks};
+\node[box, below=of sp] (exact) {exact partial\\attention on $R$ blocks};
+\node[box, left=of exact] (out) {output $\hat o$\\+ certificate};
+\node[box, above=8mm of sp, fill=blue!6] (fast) {fast memory: block summaries ($\approx$12\,\% of KV bytes)};
+\node[box, below=8mm of fetch, fill=orange!8] (slow) {slow memory: full key/value blocks};
+\draw[->] (q) -- (sp); \draw[->] (fast) -- (sp); \draw[->] (sp) -- (sel); \draw[->] (sel) -- (fetch);
+\draw[->] (slow) -- (fetch); \draw[->] (fetch) -- (exact); \draw[->] (exact) -- (out);
+\draw[->, dashed] (sel.north east) .. controls +(1.2,0.6) and +(1.2,-0.6) .. node[right, font=\scriptsize, align=left]{$R>R_{\max}$:\\exact path} (fetch.east);
+\end{tikzpicture}
+\caption{Certificate-driven selective memory access (one embodiment).}\label{fig:system}
+\end{figure}
+
+\subsection{Variants}
+Block sizes from a hierarchy (Morton order makes $4\times4$, $8\times8$, $16\times16$ windows contiguous at once), multi-level refinement that splits a block into sub-blocks with their own summaries before reading keys, tiles of queries sharing one refined set (any union of sufficient sets is sufficient), use in language, audio, video and point-cloud transformers, and use in encoder, decoder or cross-attention.
+
+\section{Experimental evidence (version 1)}\label{sec:evidence}
+Software: PyTorch, CPU only. Models: a 135\,k-parameter vision transformer with 1024 tokens per image, trained on MNIST and Fashion-MNIST, test accuracy \AccMnistTzero{} and \AccFashionTzero{} with exact attention.
+\begin{itemize}[nosep]
+\item Certificate soundness: \TotalViolations{} violations over \TotalQueriesM{} million certified attention queries of the trained models, and none in synthetic tests.
+\item Tightness: for synthetic blocks with spread $\max|x_j|\in[2,4)$, the midpoint certificate is within \SynTightM{}$\times$ of the true error, against \SynTightTaylor{}$\times$ for the Lagrange-remainder bound of prior compensated attention.
+\item Equal budget (2 of 16 blocks read, MNIST): median output error \EBerrTopk{} for top-$k$ dropping, \EBerrZero{} for zero-order compensation, \EBerrAeraT{} for AERA; predictions changed for \EBflipTopk{} of test images under top-$k$ dropping and \EBflipAera{} under AERA.
+\item Decision certification (MNIST, exact-trained model): \DecCertCoarse{} of test images certified from summaries alone; on average \DecRefGlobal{} of the attention items read exactly with the global allocation against \DecRefUniform{} with a uniform tolerance; every decision certified and identical to the exact model.
+\item Certificate-aware training (MNIST): test accuracy \AccMnistTone{} (exact-trained: \AccMnistTzero{}); share of blocks read at $\tau_{\rm rel}=0.03$ in the final layer: \ToneRefMid{} against \TzeroRefMid{}.
+\item Decoding over \DecNmax{} cached keys: \DecSpeedClust{}$\times$ (clustered), \DecSpeedSmooth{}$\times$ (smooth sequence) and \DecSpeedGauss{}$\times$ (i.i.d.\ Gaussian keys, exact fallback) relative to exact attention on one core.
+\end{itemize}
+
+\section{Draft claims}
+\emph{Wording for discussion; the agent will adapt scope and form.}
+\begin{enumerate}[label=\arabic*., leftmargin=1.6em]
+\item A computer-implemented method of computing an attention output of a neural network layer on a processor coupled to a memory storing key vectors and value vectors grouped into blocks, the method comprising:
+(a) storing, for each block, a summary comprising at least a key centroid, a second-moment representation of key deviations from the centroid, a key/value cross-moment representation, a mean value, a value-deviation radius, and one or more key range descriptors;
+(b) receiving a query vector and computing, for each block and from its summary only, an estimate of the block's contribution to the attention numerator and denominator and a certified error radius obtained from an upper and a lower exponential bound of the form $m+\varphi(\pm\eta)\,Q$, where $\varphi(t)=(e^t-1-t)/t^2$, $Q$ is a quadratic form of the query with the second-moment representation and $\eta$ bounds the deviation of the query scores within the block;
+(c) computing for each block a weight from its certified error radii and a lower bound on the attention denominator valid for every selection of blocks;
+(d) ordering the blocks by the weights and selecting the shortest prefix for which the sum of weights of unselected blocks divided by the lower bound does not exceed a tolerance;
+(e) reading from the memory the key and value vectors of the selected blocks only and computing their contributions exactly; and
+(f) outputting the attention output formed from the exact contributions and the estimates of the unselected blocks, the output differing from exact attention by at most the tolerance.
+\item The method of claim 1, further comprising computing exact attention when the length of the prefix exceeds a budget.
+\item The method of claim 1, wherein $\eta$ is the minimum of a bound from a ball radius, a bound from per-coordinate maxima, and a bound from principal-axis half-widths with a residual radius.
+\item The method of claim 1, wherein the second-moment and cross-moment representations are rank-$r$ factors stored with the first discarded eigenvalue and singular value, and the certified error radius includes the corresponding truncation terms.
+\item The method of claim 1, wherein the estimate of the denominator contribution is the midpoint of the interval given by the two exponential bounds.
+\item The method of claim 1, further comprising outputting, with the attention output, a certificate computed from the certified error radii of the unselected blocks and the computed denominator.
+\item The method of claim 1, wherein tokens of a two-dimensional feature map are stored in Morton order and the blocks are aligned square windows of a side that is a power of two.
+\item A computer-implemented method of certifying a decision of a neural network comprising an attention layer followed by an affine map to class scores, comprising:
+computing, for each query and head of the attention layer, summary-based estimates and certified error bounds as in claim 1;
+computing sensitivity coefficients of each class-score difference to each head's attention output;
+forming item weights for all (query, head, block) items from the certified error radii, the sensitivity coefficients and the class-score margins;
+reading exactly the items in decreasing order of weight until the resulting bound on every class-score difference is smaller than the corresponding margin; and
+outputting the class together with an indication that it equals the class obtained with exact attention.
+\item The method of claim 8, wherein the reading proceeds in rounds with a decreasing target on the sum of weights of unread items, items read in earlier rounds are kept, and exact attention is computed if a final round fails.
+\item A method of training a neural network comprising an attention layer, comprising adding to a task loss a differentiable function of the summary-only certified error radius of claim 1 evaluated on sampled queries, and updating parameters by gradient descent.
+\item A system comprising a first memory storing the block summaries of claim 1, a second memory storing the key and value vectors, and a processing unit configured to perform steps (b) to (f) of claim 1 such that key and value vectors of unselected blocks are not transferred from the second memory.
+\item A non-transitory computer-readable medium storing instructions that, when executed by a processor, perform the method of any of claims 1 to 10.
+\end{enumerate}
+
+\section{Closest prior work and differences}
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\toprule
+Work & What it does & Difference \\
+\midrule
+Quest, MoBA, NSA (block-sparse attention) & Select blocks by approximate scores; drop the rest & No error bound; skipped blocks are dropped; selection is not driven by a bound \\
+PISA, SVG-EAR, MuSe (compensated attention) & Replace skipped blocks by zero/first/second-order terms & Error not certified at run time; earlier bounds carry an $e^\eta$ factor and need offline assumptions \\
+vAttention, certified sparse retrieval & $(\varepsilon,\delta)$ guarantees by sampling & Probabilistic, not deterministic \\
+Top-$k$ total-variation theory & Exact certificates for top-$k$ & Needs all $n$ scores \\
+Robustness verification of transformers & Bounds under input perturbations & Different object (input perturbation, not approximation of the computation) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+A formal prior-art search (Indian Patent Advanced Search System, Google Patents, Espacenet; keywords such as attention, key-value cache, block summary, error bound, certificate, selective fetch) has not been done yet and should come before drafting the complete specification.
+
+\section{Notes for filing in India}\label{sec:filing}
+\begin{enumerate}[nosep]
+\item \textbf{Section 3(k).} ``A mathematical or business method or a computer programme per se or algorithms'' are not inventions. The Delhi High Court in \emph{Ferid Allani v.\ Union of India} (2019) held that the bar applies to programs \emph{per se}, and that inventions showing a technical effect or technical contribution can be patented; the Patent Office's guidelines on computer-related inventions take a similar line. Claims should therefore be framed around the processor and memory system, the reduction in memory transfers and arithmetic, and the guaranteed bound on the deviation of the computed result (\cref{sec:effect}), with the system and medium claims (11, 12) prominent. Pure mathematical statements (the sandwich inequality on its own) should not be claimed.
+\item \textbf{Novelty is absolute.} Public disclosure before filing (a public repository, arXiv, a conference or journal submission, a public talk, a project expo) can destroy novelty; the Indian grace period under Section~31 covers only narrow cases such as papers read before a learned society. Keep the repository private and file before any publication, including the research paper.
+\item \textbf{Provisional first.} A provisional specification (Form~2) with Form~1 fixes the priority date; the complete specification must follow within 12 months. Individual inventors and students pay reduced official fees; institutional filings may qualify through Form~28.
+\item \textbf{Abroad.} A PCT application within 12 months of the Indian priority date keeps other countries open. Under Section~39, residents of India need a foreign-filing permit (or an Indian filing with six weeks elapsed) before filing abroad.
+\item \textbf{Ownership.} Confirm the institution's IPR policy for capstone work and record each inventor's contribution.
+\end{enumerate}
+
+\section{What to prepare next}
+A prior-art search report; a hardware-oriented embodiment with a byte-level traffic model for a GPU memory hierarchy; results on a pretrained language model (KV-cache decoding) and a pretrained vision transformer, since these show the technical effect where it matters commercially; and a fused GPU kernel with measured wall-clock and energy figures.
+
+\end{document}

@@ -1,0 +1,151 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,tabularx,multirow}
+\usepackage{xcolor}
+\usepackage{xspace}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=green!40!black,urlcolor=blue!60!black]{hyperref}
+\usepackage[capitalise]{cleveref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}
+\newtheorem{remark}[theorem]{Remark}
+
+\setlength{\emergencystretch}{3em}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\AERA}{\textsc{Aera}}
+\newcommand{\cert}{\mathrm{cert}}
+\graphicspath{{figures/}}
+\input{numbers}
+
+\title{\AERA{} v1: what we built and what we saw\\[4pt]
+\large Certified adaptive attention on MNIST, Fashion-MNIST and long-context decoding}
+\author{%
+\begin{tabular}{c}
+Capstone Project Code: \textbf{27W18804UH02}\\[6pt]
+\begin{tabular}{ccc}
+M.\ Chethan Krishna & R.\ Phanindra Sanjay & S.\ Gopi Adithya Vardhan Reddy\\
+23BAI0093 & 23BCE2262 & 23BAI0122
+\end{tabular}
+\end{tabular}}
+\date{8 December 2026 \quad(confidential: do not distribute before the patent filing)}
+
+\begin{document}
+\maketitle
+
+%%SUMMARY%%
+
+\tableofcontents
+
+%=====================================================================
+\section{Where v1 starts}
+%=====================================================================
+The Review-I dossier (\texttt{research/aera\_research.pdf}) proposed \AERA{}, an attention operator that reads only some blocks of keys exactly, approximates the rest from block summaries, and attaches a deterministic bound on the error of every output.
+It proved the bounds and checked them on synthetic data.
+It did not train a model, did not measure time, and listed certificate-aware training as the open question that mattered most.
+
+Version~1 is the first implementation.
+We were asked not to validate on the DFUC data yet, so v1 uses MNIST and Fashion-MNIST: small enough to train on the four CPU cores we had, and large enough (1024 tokens per image) for attention to be the dominant cost of the network.
+This note records what v1 contains, what we measured, and what surprised us.
+Proofs of the Review-I results are not repeated; the one new theorem (\cref{thm:global}) is proved here.
+
+%=====================================================================
+\section{What v1 contains}
+%=====================================================================
+\subsection{The certificate in one paragraph}
+For a query $q$ and a block $b$ of $m$ keys, let $a_b=s\,q^\top c_b$ be the score of the block centroid, $x_j=s\,q^\top(k_j-c_b)$ the deviations (they sum to zero), $Q_b=\sum_jx_j^2$, and $\eta_b\ge\max_j|x_j|$ a range bound computed from the summary.
+Since $\varphi(t)=(e^t-1-t)/t^2$ is increasing,
+\begin{equation}\label{eq:sandwich}
+m+\varphi(-\eta_b)\,Q_b\ \le\ \textstyle\sum_{j\in b}e^{x_j}\ \le\ m+\varphi(\eta_b)\,Q_b ,
+\end{equation}
+which certifies any estimate of the block's partition function inside that interval (AERA-M takes the midpoint, AERA-T the second-order value $m+Q_b/2$) and, through the key/value cross moment, the block's numerator.
+Each block gets a weight $g_b$; for any set $E$ of blocks read exactly, $\norm{\hat o-o^\star}\le\sum_{b\notin E}g_b/D_0$ with $D_0$ a lower bound on the softmax denominator that holds for every $E$.
+The bound is a sum over unread blocks, so reading blocks in decreasing $g_b$ is optimal, and the smallest sufficient set is found with one sort.
+If that set is too large, exact attention is computed.
+
+\subsection{Software}
+The \texttt{aera} package (PyTorch) has six parts.
+\begin{description}[nosep,leftmargin=1em]
+\item[\texttt{summaries}] block statistics, either full $d\times d$ moments or rank-$r$ factors with the first discarded eigenvalue and singular value, so truncation is part of the bound.
+\item[\texttt{certify}] range bounds (ball, box, principal box), the sandwich, the coarse pass, optimal selection, and the combination of exact and approximated blocks with the a-posteriori certificate. The numerator estimate is kept in factored form, so the coarse pass never stores a value vector per (query, block) pair; this cut memory by an order of magnitude at $m=16$.
+\item[\texttt{attention}] batched evaluation, the two baselines (top-$k$ block dropping, zero-order compensation), a cost model in multiply-adds, and \texttt{DecodeIndex}, a packed float32 index for single-query decoding whose summary pass is two matrix-vector products.
+\item[\texttt{decision}] certified decisions with global allocation (\cref{sec:decision}).
+\item[\texttt{regularizer}] the certificate-aware training loss (\cref{sec:t1}).
+\item[\texttt{model}, \texttt{layout}] CertViT and Morton ordering.
+\end{description}
+\Params{}-parameter models, 24 unit tests (soundness of every bound in every mode, optimality of the selection against brute force, the decision bound, gradients of the loss), five executed notebooks and five benchmark scripts.
+
+\subsection{Morton order: one layout, every block size}
+Tokens of the $32\times32$ feature map are stored in Morton (Z-) order.
+Every aligned $2^k\times2^k$ window is then a contiguous run, so the same tensor serves $4\times4$ blocks ($m=16$), $8\times8$ blocks ($m=64$) and larger ones without any reshuffling, and a quadtree over blocks comes for free.
+
+\subsection{Certified decisions with global allocation}\label{sec:decision}
+A tolerance on attention outputs is not what a user wants.
+What a user wants to know is whether the answer changed.
+CertViT is built so that the question has an exact answer: after its final attention layer come mean pooling, BatchNorm and a linear layer, all affine at inference.
+With $A$ the composed affine map and $W_o^h$ the output projection of head $h$, the logits satisfy
+\begin{equation}\label{eq:logit}
+\bigl|(\hat y_c-\hat y_k)-(y^\star_c-y^\star_k)\bigr|\ \le\ \sum_h L_{ckh}\,\frac1n\sum_t\cert_{t,h},\qquad L_{ckh}=\norm{(A_c-A_k)W_o^h}_2 ,
+\end{equation}
+by the triangle and Cauchy-Schwarz inequalities.
+If the right side is below the margin $\hat y_{\mathrm{top}}-\hat y_k$ for every $k$, the exact network predicts the same class.
+
+\begin{theorem}[Global allocation]\label{thm:global}
+Fix the margins $\mu_k=\hat y_{\mathrm{top}}-\hat y_k>0$ and let $w_h=\max_{k\ne\mathrm{top}}L_{\mathrm{top},k,h}/\mu_k$.
+For a set $E$ of (query, head, block) items read exactly, define $\Phi(E)=\sum_{(t,h,b)\notin E}\pi_{t,h,b}$ with $\pi_{t,h,b}=w_h\,g_{t,h,b}/(n\,D_{0,t,h})$.
+Then (i) $\Phi(E)\le1$ implies that the decision is certified at margins $\mu$;
+(ii) for every $R$, the $R$ items with the largest $\pi$ minimise $\Phi$ over all sets of size $R$;
+(iii) in particular, no per-query tolerance rule reads fewer items than the global order for the same value of $\Phi$.
+\end{theorem}
+\begin{proof}
+For each $(t,h)$, $\cert_{t,h}\le\sum_{b:(t,h,b)\notin E}g_{t,h,b}/D_{0,t,h}$ (Review-I dossier, Theorems~7 and~8).
+Insert this into \eqref{eq:logit}: for every $k$, the bound is at most $\mu_k\sum_h(L_{\mathrm{top},k,h}/\mu_k)\frac1n\sum_t(\cdots)\le\mu_k\,\Phi(E)$, which gives (i).
+$\Phi$ is a sum of nonnegative terms over the complement of $E$, so removing the $R$ largest terms minimises it (exchange argument), which gives (ii); a per-query rule produces some set of size $R$, so (iii) follows from (ii).
+\end{proof}
+The margins move as blocks are refined, so the algorithm targets $\Phi\le1$, checks \eqref{eq:logit} a posteriori, and halves the target if the check fails.
+The set of read items only grows, so nothing is recomputed, and exact attention is the last step.
+
+\subsection{Certificate-aware training}\label{sec:t1}
+How many blocks must be read depends on the learned keys and values, not on the algorithm.
+The Review-I dossier proposed to train for cheap certification; v1 implements it.
+For 64 random queries per image, head and layer, we compute the summary-only certificate $\Psi_q=\sum_bg_b/D_0$ (no block read, ball and box range bounds, full moments, $m=64$) relative to the mean value norm, and add
+\[
+\mathcal L=\mathcal L_{\mathrm{CE}}+\lambda\,\mathbb E_q\log\bigl(1+\Psi_q/\tau_{\mathrm{ref}}\bigr),\qquad \tau_{\mathrm{ref}}=0.01 .
+\]
+The logarithm keeps the term bounded when $\Psi$ is huge early in training.
+Training still uses exact attention.
+We call ordinary training T0 and training with this term T1.
+
+%=====================================================================
+\section{Setup}
+%=====================================================================
+\paragraph{Model.} CertViT: $32\times32$ input (28$\times$28 images zero-padded) $\to$ two $3\times3$ convolutions (receptive field $5\times5$) $\to$ 1024 tokens of width 64 in Morton order with learned positions $\to$ one pre-LN transformer block (4 heads, $d_h=16$, MLP ratio 2) $\to$ a final pre-LN attention layer without MLP $\to$ mean pool, BatchNorm, linear.
+Attention is about two thirds of a training step.
+
+\paragraph{Training.} CPU (4 cores), 2 epochs, AdamW (learning rate $2\times10^{-3}$, weight decay 0.05, cosine schedule, 100 warm-up steps), batch 64, random shifts of up to 2 pixels, seed 0.
+T1 uses $\lambda=0.1$; one extra MNIST run uses $\lambda=0.02$.
+
+\paragraph{Serving.} Block sizes $m=64$ ($8\times8$ windows, $B=16$) and $m=16$ ($4\times4$, $B=64$); full or rank-4 summaries.
+Tolerances are relative: $\tau=\tau_{\mathrm{rel}}\cdot\overline{\norm{v-\mu}}$ per image and head.
+Certificates are evaluated in float64 against exact attention in float64.
+
+\paragraph{Cost.} We report the fraction of blocks read exactly and the ratio of multiply-adds (coarse pass plus refinement) to exact attention.
+With $d_h=16$, the coarse pass alone costs 33\,\% of exact attention at $m=64$ with full moments and 13\,\% with rank-4 moments; at $m=16$ with full moments it costs more than exact attention.
+Wall-clock time is measured only for decoding (\cref{sec:decode}), on one CPU thread.
+
+%%RESULTS%%
+
+\bibliographystyle{plainnat}
+\bibliography{../research/refs}
+\end{document}

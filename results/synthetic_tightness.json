@@ -1,0 +1,86 @@
+{
+ "bins": [
+  "<0.25",
+  "0.25-0.5",
+  "0.5-1",
+  "1-2",
+  "2-4",
+  ">4"
+ ],
+ "table": {
+  "AERA-T (sandwich)": [
+   47.47155537363816,
+   52.5800224196881,
+   61.32407368565473,
+   97.69232303351919,
+   425.3868124005247,
+   104544.05347398475
+  ],
+  "AERA-M (sandwich)": [
+   9.481991352482986,
+   3.8962923656544692,
+   2.087665257985412,
+   1.2720235482361744,
+   1.0206110802582382,
+   1.000027759591562
+  ],
+  "Taylor-2 + Lagrange remainder": [
+   67.6354018329689,
+   121.61821094451801,
+   307.8548308199458,
+   1663.419011909078,
+   39418.149219433035,
+   92402255.2594841
+  ],
+  "zero-order + e^eta/2 bound": [
+   1.5334849993697726,
+   2.8983006133978053,
+   8.430144774940484,
+   62.72686291546922,
+   2699.362102380311,
+   10689041.218080878
+  ],
+  "blocks": [
+   4842.0,
+   3241.0,
+   3302.0,
+   3410.0,
+   2908.0,
+   2297.0
+  ]
+ },
+ "overall": [
+  {
+   "certificate": "AERA-T (sandwich)",
+   "violations_Z": 0,
+   "violations_N": 0,
+   "tightness_Z_median": 96.43009724071904,
+   "tightness_N_median": 36.70718301641557,
+   "rel_err_N_median": 0.0035282243997153714
+  },
+  {
+   "certificate": "AERA-M (sandwich)",
+   "violations_Z": 0,
+   "violations_N": 0,
+   "tightness_Z_median": 2.0009725560395917,
+   "tightness_N_median": 5.008680391980619,
+   "rel_err_N_median": 0.020293667184935953
+  },
+  {
+   "certificate": "Taylor-2 + Lagrange remainder",
+   "violations_Z": 0,
+   "violations_N": 0,
+   "tightness_Z_median": 492.1522982657235,
+   "tightness_N_median": 161.58058780627388,
+   "rel_err_N_median": 0.0035282243997153714
+  },
+  {
+   "certificate": "zero-order + e^eta/2 bound",
+   "violations_Z": 0,
+   "violations_N": 0,
+   "tightness_Z_median": 9.389233003248851,
+   "tightness_N_median": 14.097367588330483,
+   "rel_err_N_median": 0.04669142990585876
+  }
+ ]
+}
