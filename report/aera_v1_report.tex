@@ -53,7 +53,7 @@ When every method reads the same number of blocks, AERA's estimate has about hal
 A new decision-level procedure proves, image by image, that the predicted class equals the class under exact attention, and it did so for all \DecImagesTotal{} test decisions we served.
 In single-query decoding over \DecNmax{} cached keys AERA was \DecSpeedClust{} times faster than exact attention on clustered keys; on unstructured keys it fell back to exact attention, slower but still within its bound.
 Two results went against us.
-Using the certificate as a training loss made the model switch its attention off; a scale-invariant block-coherence loss avoided this and cut the share of blocks read in the final layer from \TzeroRefMid{} to \TtwoRefMid{} at $\tau_{\mathrm{rel}}=0.03$ with no loss of accuracy.
+Using the certificate as a training loss made the model switch its attention off; a scale-invariant block-coherence loss avoided this and cut the share of blocks read in the final layer at $\tau_{\mathrm{rel}}=0.03$ from \TzeroRefMid{} to \TtwoRefMid{} on MNIST with no loss of accuracy, and from \FTzeroRefMid{} to \FTtwoRefMid{} on Fashion-MNIST (accuracy \AccFashionTtwo{} against \AccFashionTzero).
 On the cache of a pretrained language model, AERA saved nothing, because scores spread too much inside each block and the range bound is loose in 64-dimensional heads.
 \end{abstract}
 
@@ -223,6 +223,7 @@ Training changes this more than any choice inside the algorithm.
 On T2, AERA-M reads \TtwoRefMid{} of the final layer's blocks at $\tau_{\mathrm{rel}}=0.03$ (T0: \TzeroRefMid), and the share hardly grows as the tolerance tightens (\TtwoRefVLo{} at 0.003).
 With rank-4 summaries the final layer, coarse pass included, costs \TtwoMacRankFourMid{} of the multiply-adds of exact attention, about three and a half times fewer, and every output still carries its certificate.
 The first layer, which the loss also shapes, reads \TtwoRefLayerOneMid.
+On Fashion-MNIST the effect is smaller but of the same kind: T2 reads \FTtwoRefMid{} of the final layer's blocks at 0.03 (T0: \FTzeroRefMid), \FTtwoRefVLo{} at 0.003, and with rank-4 summaries costs \FTtwoMacRankFourMid{} of the multiply-adds of exact attention.
 T1 reads nothing at any tolerance, for the reason given in \cref{sec:res-train}: its attention is uniform.
 \Cref{fig:maps} shows where the reads go on single digits.
 
@@ -307,6 +308,7 @@ Every one was certified before the exact fallback, every certified class equalle
 Rank-4 summaries read about as many items as full ones (\DecRefRankFour) at a smaller coarse cost, which brings the total for T0 just under exact attention (\DecMacRankFour{} of its multiply-adds).
 
 On T2 the same proof needs \TtwoDecRefGlobal{} of the items with the global allocation (\TtwoDecRefUniform{} with a per-query tolerance), so a decision proved identical to the exact model's costs \TtwoDecMacGlobal{} of exact attention's multiply-adds with full summaries.
+On Fashion-MNIST the global allocation read \FDecRefGlobal{} of the items for T0 and \FTtwoDecRefGlobal{} for T2 (\FDecRefUniform{} and \FTtwoDecRefUniform{} with a per-query tolerance); for T2 that is \FTtwoDecMacGlobal{} of exact attention's multiply-adds.
 T1's decisions are all proved from the summaries alone (\ToneDecCertCoarse), once more because its attention is uniform.
 
 \paragraph{Both layers served by AERA.}
@@ -426,13 +428,13 @@ On the language-model cache the summary's bound was \LlmBoundRatioContig{} times
 Better range summaries (more principal directions, sub-block boxes) are the cheapest improvement available.
 
 \paragraph{What the network is trained for decides the cost.}
-The certificate is a property of the trained keys and values, and training moved it further than any change to the algorithm: T2 reads about a sixth of the blocks T0 needs, at the same accuracy.
+The certificate is a property of the trained keys and values, and training moved it further than any change to the algorithm. On MNIST, T2 reads about a sixth of the blocks T0 needs, at the same accuracy; on Fashion-MNIST it reads about two fifths, at \AccFashionTtwo{} accuracy against \AccFashionTzero.
 A loss that only rewards a small certificate is satisfied by switching attention off (T1), and we did not see that coming; the uniform-attention ablation caught it.
 The target that works is scale-invariant: scores that differ between blocks and agree inside them.
 Any report of certificate-aware training should include that ablation.
 
 \paragraph{Global allocation helps, but less than training.}
-Allocating refinement over all (query, head, block) items at once read \DecRefGlobal{} of the items against \DecRefUniform{} for a per-query tolerance on MNIST T0, and \TtwoDecRefGlobal{} against \TtwoDecRefUniform{} on T2.
+Allocating refinement over all (query, head, block) items at once read \DecRefGlobal{} of the items against \DecRefUniform{} for a per-query tolerance on MNIST T0, and \TtwoDecRefGlobal{} against \TtwoDecRefUniform{} on T2 (Fashion-MNIST: \FDecRefGlobal{} against \FDecRefUniform, and \FTtwoDecRefGlobal{} against \FTtwoDecRefUniform).
 The theorem guarantees it is never worse; in practice the gain is a few points, while the choice of training loss moves the same number by tens of points (\cref{tab:e3}).
 
 \paragraph{Speed needs long caches and structure.}
