@@ -270,6 +270,7 @@ def main():
             if key in sp:
                 M[f'SpreadW{tag}'] = num(sp[key]['true_range_mass_weighted_median'], 2)
                 M[f'BoundRatio{tag}'] = num(sp[key]['bound_over_true_median'], 1)
+                M[f'TopMass{tag}'] = num(sp[key]['top_block_mass_median'], 2)
     pb = jload('llm_qwen_bounds.json')
     if pb:
         for x in pb['rows']:
@@ -285,7 +286,7 @@ def main():
     import re
     prefixes = ('Dec', 'Llm', 'Acc', 'EB', 'FEB', 'Tzero', 'Tone', 'FTzero', 'FTone', 'Syn', 'Total', 'Spread',
                 'Bound', 'CoarseCert', 'Train', 'Params', 'Max', 'All', 'Flip', 'FFlip', 'FDec', 'ToneDec', 'FToneDec', 'Ttwo', 'FTtwo', 'Coh',
-                'Abl', 'Ent')
+                'Abl', 'Ent', 'TopMass')
     for tex in glob.glob(os.path.join(ROOT, 'report', '*.tex')) + glob.glob(os.path.join(ROOT, 'patent', '*.tex')):
         if tex.endswith('numbers.tex'):
             continue

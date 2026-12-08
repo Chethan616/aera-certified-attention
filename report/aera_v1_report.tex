@@ -44,7 +44,19 @@ M.\ Chethan Krishna & R.\ Phanindra Sanjay & S.\ Gopi Adithya Vardhan Reddy\\
 \begin{document}
 \maketitle
 
-%%SUMMARY%%
+\begin{abstract}
+\noindent
+\AERA{} computes softmax attention by reading some blocks of keys exactly, estimating the rest from fixed-size block summaries, and returning with every output a bound on its distance from exact attention.
+Version~1 is the first implementation: a PyTorch library, a small vision transformer (CertViT) trained on MNIST and Fashion-MNIST, benchmarks, and five executed notebooks.
+In \TotalQueriesM{} million certified outputs on trained models, and in every other test, the error never exceeded the bound.
+When every method reads the same number of blocks, AERA's estimate has about half the error of block dropping and changes fewer predictions.
+A new decision-level procedure proves, image by image, that the predicted class equals the class under exact attention, and it did so for all \DecImagesTotal{} test decisions we served.
+In single-query decoding over \DecNmax{} cached keys AERA was \DecSpeedClust{} times faster than exact attention on clustered keys; on unstructured keys it fell back to exact attention, slower but still within its bound.
+Two results went against us.
+Using the certificate as a training loss made the model switch its attention off; a scale-invariant block-coherence loss avoided this and cut the share of blocks read in the final layer from \TzeroRefMid{} to \TtwoRefMid{} at $\tau_{\mathrm{rel}}=0.03$ with no loss of accuracy.
+On the cache of a pretrained language model, AERA saved nothing, because scores spread too much inside each block and the range bound is loose in 64-dimensional heads.
+\end{abstract}
+
 
 \tableofcontents
 
@@ -182,7 +194,18 @@ Fashion & T2 (block coherence) & \TrainMinFashionTtwo & \AccFashionTtwo & \AblUn
 \caption{CertViT after two epochs. ``Uniform attn.'': test accuracy when the final attention is replaced by the mean of the values (first 2000 test images). Entropy of the final attention as a fraction of its maximum $\ln 1024$ (1 = uniform), median over queries. $W/T$: share of the logit spread inside $8\times8$ windows, on test images. $\Psi_{\mathrm{rel}}$: summary-only certificate relative to the mean value norm, last 250 training steps. Minutes are wall-clock on shared cores and only roughly comparable.}
 \label{tab:train}
 \end{table}
-%%TRAIN-TEXT%%
+All three regimes reach similar accuracy (\cref{tab:train}); the differences of a few tenths of a percent are within what we would expect from a different seed.
+They differ in how they use attention.
+
+T1 reached its goal in the least useful way.
+Its summary-only certificate fell from \CoarseCertMnistTzero{} times the mean value norm (T0) to \CoarseCertMnistTone, but only because the final attention became uniform: its entropy is \EntMnistTone{} of the maximum, and replacing it by the plain mean of the values leaves accuracy unchanged (\AblUniformMnistTone).
+The certificate loss found that the cheapest attention to certify is no attention, and on MNIST the convolutional stem and the first block can carry the task without it.
+The within-block share of the score spread, $W/T=\CohTestMnistTone$, did not move: the scores shrank, they did not become coherent.
+
+T2 kept its attention and changed its shape.
+Without its final attention it drops to \AblUniformMnistTtwo{} (T0: \AblUniformMnistTzero), so it relies on attention more than T0 does, yet only \CohTestMnistTtwo{} of the score spread lies inside the $8\times8$ windows (T0: \CohTestMnistTzero).
+In practice each query puts nearly all of its weight on one window (median share of the top window \TopMassMnistTtwo, against \TopMassMnistTzero{} for T0), and the scores inside a window vary little, a pattern a block summary describes well.
+%%TRAIN-FASHION%%
 
 \subsection{Soundness}
 Across all trained models, layers, block sizes, ranks, modes and tolerances, we checked \TotalQueries{} certified attention outputs against exact float64 attention.
@@ -196,7 +219,11 @@ In the final layer, AERA-M reads \TzeroRefHi{} of the $8\times8$ blocks at $\tau
 The first layer is cheaper (\TzeroRefLayerOneHi{} at 0.1), and $4\times4$ blocks need fewer blocks read, but their coarse pass costs more than it saves.
 The certificate of earlier compensated attention (Taylor expansion with a Lagrange remainder, same estimate) reads more in every setting: \TzeroRefTaylorHi{} at 0.1 and \TzeroRefTaylorMid{} at 0.03.
 
-%%E1-TRAINED%%
+Training changes this more than any choice inside the algorithm.
+On T2, AERA-M reads \TtwoRefMid{} of the final layer's blocks at $\tau_{\mathrm{rel}}=0.03$ (T0: \TzeroRefMid), and the share hardly grows as the tolerance tightens (\TtwoRefVLo{} at 0.003).
+With rank-4 summaries the final layer, coarse pass included, costs \TtwoMacRankFourMid{} of the multiply-adds of exact attention, about three and a half times fewer, and every output still carries its certificate.
+The first layer, which the loss also shapes, reads \TtwoRefLayerOneMid.
+T1 reads nothing at any tolerance, for the reason given in \cref{sec:res-train}: its attention is uniform.
 
 \begin{table}[h]
 \centering\small
@@ -236,6 +263,7 @@ First, almost all of the gain comes from the estimate, not from the selection: w
 Second, at small budgets AERA-M is the worst method of all, worse even than dropping (\EBflipAeraMOne{} of predictions changed at $R=1$).
 The midpoint of the sandwich is the best centre for a certificate, but when the spread is large it sits far from the true value, while $m+Q_b/2$ is a much better point estimate.
 AERA-T is the estimate to serve; AERA-M is the one whose certificate is tightest (\cref{sec:noticed}).
+On T2 the comparison almost disappears: most queries keep their attention inside one window, so reading a single block is nearly exact for every method, and at $R=1$ AERA-T changes \TtwoEBflipAeraTOne{} of the predictions against \TtwoEBflipTopkOne{} for dropping.
 \begin{table}[h]
 \centering\small
 \begin{tabular}{@{}lcccccc@{}}
@@ -263,7 +291,8 @@ Over all models and variants, \DecImagesTotal{} decisions were served this way.
 Every one was certified before the exact fallback, every certified class equalled the exact model's class, and the bound on the logit differences held in every case (\DecSoundFail{} failures); the true change was at most \DecMaxRatio{} of the bound.
 Rank-4 summaries read about as many items as full ones (\DecRefRankFour) at a smaller coarse cost, which brings the total for T0 just under exact attention (\DecMacRankFour{} of its multiply-adds).
 
-%%E3-TRAINED%%
+On T2 the same proof needs \TtwoDecRefGlobal{} of the items with the global allocation (\TtwoDecRefUniform{} with a per-query tolerance), so a decision proved identical to the exact model's costs \TtwoDecMacGlobal{} of exact attention's multiply-adds with full summaries.
+T1's decisions are all proved from the summaries alone (\ToneDecCertCoarse), once more because its attention is uniform.
 
 \paragraph{Both layers served by AERA.}
 We also replaced both attention layers by AERA-T at a fixed tolerance on 400 test images.
@@ -374,10 +403,14 @@ The certificate grows like $e^{\eta}$ in the block's range bound, so a bound tha
 On the language-model cache the summary's bound was \LlmBoundRatioContig{} times the true range, and the oracle experiment showed that removing that gap alone would save a fifth to two fifths of the blocks.
 Better range summaries (more principal directions, sub-block boxes) are the cheapest improvement available.
 
-%%NOTICED-TRAINING%%
+\paragraph{What the network is trained for decides the cost.}
+The certificate is a property of the trained keys and values, and training moved it further than any change to the algorithm: T2 reads about a sixth of the blocks T0 needs, at the same accuracy.
+A loss that only rewards a small certificate is satisfied by switching attention off (T1), and we did not see that coming; the uniform-attention ablation caught it.
+The target that works is scale-invariant: scores that differ between blocks and agree inside them.
+Any report of certificate-aware training should include that ablation.
 
 \paragraph{Global allocation helps, but less than training.}
-Allocating refinement over all (query, head, block) items at once read \DecRefGlobal{} of the items against \DecRefUniform{} for a per-query tolerance on MNIST T0.
+Allocating refinement over all (query, head, block) items at once read \DecRefGlobal{} of the items against \DecRefUniform{} for a per-query tolerance on MNIST T0, and \TtwoDecRefGlobal{} against \TtwoDecRefUniform{} on T2.
 The theorem guarantees it is never worse; in practice the gain is a few points, while the choice of training loss moves the same number by tens of points (\cref{tab:e3}).
 
 \paragraph{Speed needs long caches and structure.}
@@ -406,11 +439,12 @@ Making AERA useful for language models will need finer, query-aware grouping and
 \section{What v2 should do}
 %=====================================================================
 \begin{enumerate}[nosep]
-\item \textbf{Make language-model caches certifiable.} Keep outlier tokens (the attention sink, high-norm keys) as exact singletons, group the rest by key direction within the head's query subspace instead of by position, and try the certificate-aware loss as a short fine-tuning stage.
-\item \textbf{Two-level summaries.} Split a block into sub-blocks with their own summaries before reading any key, so a block with one spiky key costs a sub-block, not the whole block.
-\item \textbf{End-to-end decision proofs.} Propagate certificates through LayerNorm and the MLP with interval or Lipschitz bounds, so the decision certificate covers every layer.
-\item \textbf{A fused GPU kernel} (Triton) with measured bytes moved and time, which is also what a patent examiner will want to see as technical effect.
-\item \textbf{The DFUC segmentation task} that motivated the project, once the operator is fast on a GPU.
+\item Make language-model caches certifiable. Tighten the range bound in 64-dimensional heads (more principal directions, boxes in the query subspace), group keys by direction in that subspace instead of by position, and try the block-coherence loss as a short fine-tuning stage, since on CertViT it did more than any algorithmic change.
+\item Two-level summaries. Split a block into sub-blocks with their own summaries before reading any key, so a block with one spiky key costs a sub-block, not the whole block.
+\item Serve AERA-T with a certificate from AERA-M. $\norm{\hat o_T-o^\star}\le\norm{\hat o_T-\hat o_M}+\cert_M$, so the better estimate can carry the tighter bound at the cost of one extra vector per query.
+\item End-to-end decision proofs. Propagate certificates through LayerNorm and the MLP with interval or Lipschitz bounds, so the decision certificate covers every layer.
+\item A fused GPU kernel (Triton) with measured bytes moved and time, which is also what a patent examiner will want to see as technical effect.
+\item The DFUC segmentation task that motivated the project, once the operator is fast on a GPU.
 \end{enumerate}
 
 %=====================================================================
