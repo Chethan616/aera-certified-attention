@@ -137,6 +137,7 @@ class DecodeIndex:
         self.rho_perp = summ.rho_perp.to(dtype)
         self.radius = summ.radius.to(dtype)
         self.Cv = summ.Cv.to(dtype).contiguous()  # (B, r, dv)
+        self.Cv_flat = self.Cv.view(B * r, self.dv)
         self.C_tail = summ.C_tail.to(dtype)
         self.ubar = summ.ubar.to(dtype)
         self.ubar_n = summ.ubar.norm(dim=-1).to(dtype)
@@ -186,16 +187,18 @@ class DecodeIndex:
             e = torch.exp(s * (K @ q) - shift)
             out = self.mu + (e @ self.Ub.view(B * m, self.dv)) / e.sum()
             return out, 0.0, B
-        # approximated blocks
-        approx = order[R:]
-        Ctq = s * torch.bmm(Cuq[approx].unsqueeze(1), self.Cv[approx]).squeeze(1)       # (A, dv)
-        ea_a = ea[approx]
-        Zh = (ea_a * zhat[approx]).sum()
-        Nh = (ea_a.unsqueeze(1) * (self.ubar[approx] * zhat[approx].unsqueeze(1) + Ctq)).sum(0)
-        EZ = (ea_a * epsZ[approx]).sum()
-        EN = (ea_a * epsN[approx]).sum()
+        # approximated blocks: weights with the refined blocks zeroed, so every sum is one matvec over
+        # the packed summaries (no gather of the summaries of the approximated blocks)
+        w = ea.clone()
+        sel = order[:R]
         if R:
-            sel = order[:R]
+            w[sel] = 0
+        wz = w * zhat
+        Zh = wz.sum()
+        Nh = wz @ self.ubar + s * ((w.unsqueeze(1) * Cuq).reshape(-1) @ self.Cv_flat)
+        EZ = w @ epsZ
+        EN = w @ epsN
+        if R:
             Kr = self.Kb[sel].reshape(R * m, self.d)
             Ur = self.Ub[sel].reshape(R * m, self.dv)
             e = torch.exp(s * (Kr @ q) - shift)

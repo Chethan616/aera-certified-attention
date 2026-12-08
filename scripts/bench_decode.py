@@ -113,20 +113,26 @@ def main():
             s = 1 / math.sqrt(d)
             for tau_rel in (0.01, 0.05):
                 tau = tau_rel * vscale
-                te, ta, Rs, errs, certs, viol = [], [], [], [], [], 0
+                te, ta, Rs, errs, certs, r32, viol = [], [], [], [], [], [], 0
                 for qi in range(args.queries):
                     q = Q[qi].contiguous()
-                    ex = exact_decode(q, K, V, s)
+                    ex64 = exact_decode(q.double(), K.double(), V.double(), s)
                     out, cert, R = idx.query(q, tau)
-                    err = float((out.double() - (exact_decode(q.double(), K.double(), V.double(), s))).norm())
-                    viol += int(err > cert * (1 + 1e-4) + 1e-5)
+                    err = float((out.double() - ex64).norm())
+                    # float32 exact attention has its own rounding error; the certificate bounds the
+                    # arithmetic in exact arithmetic, so allow twice that rounding (the dense fallback
+                    # returns certificate 0 and is plain float32 exact attention)
+                    e32 = float((exact_decode(q, K, V, s).double() - ex64).norm())
+                    r32.append(e32 / vscale)
+                    viol += int(err > cert * (1 + 1e-4) + 2 * e32 + 1e-6)
                     te.append(timeit(lambda: exact_decode(q, K, V, s), args.reps))
                     ta.append(timeit(lambda: idx.query(q, tau), args.reps))
                     Rs.append(R); errs.append(err / vscale); certs.append(cert / vscale)
                 row = dict(kind=kind, n=n, B=n // m, tau_rel=tau_rel, exact_ms=1e3 * statistics.median(te),
                            aera_ms=1e3 * statistics.median(ta), speedup=statistics.median(te) / statistics.median(ta),
                            refined_frac=sum(Rs) / len(Rs) / (n // m), err_rel_median=statistics.median(errs),
-                           cert_rel_median=statistics.median(certs), violations=viol, queries=args.queries,
+                           cert_rel_median=statistics.median(certs), violations=viol,
+                           exact32_rounding_rel_median=statistics.median(r32), queries=args.queries,
                            build_s=build, summary_bytes=idx.nbytes_summ, kv_bytes=(K.numel() + V.numel()) * 4,
                            bytes_read_frac=(idx.nbytes_summ + (sum(Rs) / len(Rs)) * m * 2 * d * 4) / ((K.numel() + V.numel()) * 4))
                 rows.append(row)
