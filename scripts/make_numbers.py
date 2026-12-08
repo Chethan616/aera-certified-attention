@@ -102,9 +102,12 @@ def main():
         M['SynFamClust'] = pct(famv('clustered', 0.01))
         M['SynFamSmooth'] = pct(famv('smooth', 0.01))
         M['SynFamGauss'] = pct(famv('gaussian', 0.01))
+        total_syn_v = sum(r['violations'] for r in fam)
+    else:
+        total_syn_v = 0
 
     # ---------------------------------------------------------------- E1 / E2
-    total_q, total_v, max_ratio = 0, 0, 0.0
+    total_q, total_v, max_ratio = 0, total_syn_v if fam else 0, 0.0
     e1 = {}
     for run in ('mnist_T0', 'mnist_T1', 'mnist_T2', 'fashion_T0', 'fashion_T1', 'fashion_T2'):
         r = jload(f'attention_{run}.json')
@@ -161,7 +164,7 @@ def main():
     M['EBflipAera'] = M.get('EBflipAeraT', NA)
 
     # ---------------------------------------------------------------- E3 / E4
-    sound_fail, dec_imgs, dec_ratio = 0, 0, 0.0
+    sound_fail, dec_imgs, dec_ratio, dec_cert_min, dec_disagree = 0, 0, 0.0, 1.0, 0
     for run, tag in [('mnist_T0', ''), ('mnist_T1', 'Tone'), ('fashion_T0', 'F'), ('fashion_T1', 'FTone'),
                      ('mnist_T2', 'Ttwo'), ('fashion_T2', 'FTtwo')]:
         r = jload(f'decision_{run}.json')
@@ -175,6 +178,8 @@ def main():
         for row in r['e3']:
             sound_fail += int(not row['all_sound']); dec_imgs += row['images']
             dec_ratio = max(dec_ratio, row['max_err_over_bound'])
+            dec_cert_min = min(dec_cert_min, row['certified'])
+            dec_disagree += round((1 - row['agreement']) * row['images'])
         M[f'{tag}DecImages'] = big(e3v('global', 'images'))
         M[f'{tag}DecCertCoarse'] = pct(e3v('global', 'coarse_certified'))
         M[f'{tag}DecCert'] = pct(e3v('global', 'certified'))
@@ -197,6 +202,10 @@ def main():
             M[f'{tag}AllRefTwo{tt}'] = pct(row['refined_frac_per_layer'][1])
             total_v += int(row['violations'])
     M['DecSoundFail'] = str(sound_fail)
+    M['DecCertMin'] = pct(dec_cert_min)
+    M['DecDisagree'] = str(dec_disagree)
+    if dec_cert_min < 1 or dec_disagree or sound_fail:
+        print('WARNING: a decision row is not fully certified/agreeing/sound', dec_cert_min, dec_disagree, sound_fail)
     M['DecImagesTotal'] = big(dec_imgs)
     M['DecMaxRatio'] = num(dec_ratio, 2)
 

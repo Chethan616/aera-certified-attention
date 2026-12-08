@@ -48,7 +48,7 @@ M.\ Chethan Krishna & R.\ Phanindra Sanjay & S.\ Gopi Adithya Vardhan Reddy\\
 \noindent
 \AERA{} computes softmax attention by reading some blocks of keys exactly, estimating the rest from fixed-size block summaries, and returning with every output a bound on its distance from exact attention.
 Version~1 is the first implementation: a PyTorch library, a small vision transformer (CertViT) trained on MNIST and Fashion-MNIST, benchmarks, and five executed notebooks.
-In \TotalQueriesM{} million certified outputs on trained models, and in every other test, the error never exceeded the bound.
+In \TotalQueriesM{} million certified outputs on trained models, and in every other test, the error never exceeded the bound (in float32 decoding, up to the rounding of exact attention itself).
 When every method reads the same number of blocks, AERA's estimate has about half the error of block dropping and changes fewer predictions.
 A new decision-level procedure proves, image by image, that the predicted class equals the class under exact attention, and it did so for all \DecImagesTotal{} test decisions we served.
 In single-query decoding over \DecNmax{} cached keys AERA was \DecSpeedClust{} times faster than exact attention on clustered keys; on unstructured keys it fell back to exact attention, slower but still within its bound.
@@ -95,7 +95,7 @@ The \texttt{aera} package (PyTorch) has six parts.
 \item[\texttt{certify}] range bounds (ball, box, principal box), the sandwich, the coarse pass, optimal selection, and the combination of exact and approximated blocks with the a-posteriori certificate. The numerator estimate is kept in factored form, so the coarse pass never stores a value vector per (query, block) pair; this cut memory by an order of magnitude at $m=16$.
 \item[\texttt{attention}] batched evaluation, the two baselines (top-$k$ block dropping, zero-order compensation), a cost model in multiply-adds, and \texttt{DecodeIndex}, a packed float32 index for single-query decoding whose summary pass is a few matrix-vector products over packed arrays.
 \item[\texttt{decision}] certified decisions with global allocation (\cref{sec:decision}).
-\item[\texttt{regularizer}] the certificate-aware training loss (\cref{sec:t1}).
+\item[\texttt{regularizer}] the two certificate-aware training losses (\cref{sec:t1}).
 \item[\texttt{model}, \texttt{layout}] CertViT and Morton ordering.
 \end{description}
 Around the library are 26 unit tests (soundness of every bound in every mode, optimality of the selection against brute force, the decision bound, gradients of the loss), five benchmark scripts and five executed notebooks.
@@ -134,6 +134,7 @@ The set of read items only grows, so nothing is recomputed, and exact attention 
 How many blocks must be read depends on the learned keys and values, not on the algorithm.
 The Review-I dossier proposed to train for cheap certification, and v1 tries two losses.
 Training uses exact attention in both; the extra term only shapes the keys and queries.
+We call ordinary training T0.
 
 \paragraph{T1: the certificate itself.}
 For 64 random queries per image, head and layer, we compute the summary-only certificate $\Psi_q=\sum_bg_b/D_0$ (no block read, ball and box range bounds, full moments, $m=64$) relative to the mean value norm, and add
@@ -148,10 +149,9 @@ For the same sampled queries, let $T_q=\sum_j(z_j-\bar z)^2$ be the spread of th
 \[
 \mathcal L_{\mathrm{T2}}=\mathcal L_{\mathrm{CE}}+\lambda\,\mathbb E_q\,W_q/T_q,\qquad\lambda=1 .
 \]
-The ratio is zero when every block is constant in the query's direction, which is exactly when $\eta_b$ and $Q_b$ vanish and the certificate is free, and it does not change when the logits are scaled.
+The ratio is zero exactly when every block is constant in the query's direction, that is, when every deviation $x_j$ and hence $Q_b$ vanish and the true within-block range is zero; it does not change when the logits are scaled.
 Switching attention off therefore gains nothing: the loss asks for scores that vary between blocks and not inside them.
 Both $W_q$ and $T_q$ are quadratic forms in $q$ ($W_q=s^2q^\top\bigl(\sum_bS_b\bigr)q$), so the term costs one matrix product per sampled query.
-We call ordinary training T0.
 
 %=====================================================================
 \section{Setup}
@@ -172,7 +172,7 @@ Wall-clock time is measured only for decoding (\cref{sec:decode}), on one CPU th
 %=====================================================================
 \section{Results}
 %=====================================================================
-Every number in this section is generated from the JSON files in \texttt{results/} by \texttt{scripts/make\_numbers.py}; none is typed by hand.
+Every number in this section is written by the script \texttt{make\_numbers.py} from the JSON files in \texttt{results/}; none is typed by hand.
 
 \subsection{Training}\label{sec:res-train}
 \begin{table}[h]
@@ -194,13 +194,13 @@ Fashion & T2 (block coherence) & \TrainMinFashionTtwo & \AccFashionTtwo & \AblUn
 \caption{CertViT after two epochs. ``Uniform attn.'': test accuracy when the final attention is replaced by the mean of the values (first 2000 test images). Entropy of the final attention as a fraction of its maximum $\ln 1024$ (1 = uniform), median over queries. $W/T$: share of the logit spread inside $8\times8$ windows, on test images. $\Psi_{\mathrm{rel}}$: summary-only certificate relative to the mean value norm, last 250 training steps. Minutes are wall-clock on shared cores and only roughly comparable.}
 \label{tab:train}
 \end{table}
-All three regimes reach similar accuracy (\cref{tab:train}); the differences of a few tenths of a percent are within what we would expect from a different seed.
+All three regimes reach similar accuracy (\cref{tab:train}). We trained one seed per setting, so differences of a few tenths of a percent should not be read as real.
 They differ in how they use attention.
 
 T1 reached its goal in the least useful way.
 Its summary-only certificate fell from \CoarseCertMnistTzero{} times the mean value norm (T0) to \CoarseCertMnistTone, but only because the final attention became uniform: its entropy is \EntMnistTone{} of the maximum, and replacing it by the plain mean of the values leaves accuracy unchanged (\AblUniformMnistTone).
 The certificate loss found that the cheapest attention to certify is no attention, and on MNIST the convolutional stem and the first block can carry the task without it.
-The within-block share of the score spread, $W/T=\CohTestMnistTone$, did not move: the scores shrank, they did not become coherent.
+The within-block share of the score spread did not fall (\CohTestMnistTone{} against \CohTestMnistTzero{} for T0): the scores shrank, they did not become coherent.
 
 T2 kept its attention and changed its shape.
 Without its final attention it drops to \AblUniformMnistTtwo{} (T0: \AblUniformMnistTzero), so it relies on attention more than T0 does, yet only \CohTestMnistTtwo{} of the score spread lies inside the $8\times8$ windows (T0: \CohTestMnistTzero).
@@ -224,6 +224,14 @@ On T2, AERA-M reads \TtwoRefMid{} of the final layer's blocks at $\tau_{\mathrm{
 With rank-4 summaries the final layer, coarse pass included, costs \TtwoMacRankFourMid{} of the multiply-adds of exact attention, about three and a half times fewer, and every output still carries its certificate.
 The first layer, which the loss also shapes, reads \TtwoRefLayerOneMid.
 T1 reads nothing at any tolerance, for the reason given in \cref{sec:res-train}: its attention is uniform.
+\Cref{fig:maps} shows where the reads go on single digits.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/nb03_maps.pdf}
+\caption{Blocks each query must read exactly in the final attention layer of the MNIST models (AERA-M, $m=16$, so 64 blocks of $4\times4$ pixels, $\tau_{\mathrm{rel}}=0.03$), for four test digits. Darker means more blocks read. T1 reads none because its attention is uniform.}
+\label{fig:maps}
+\end{figure}
 
 \begin{table}[h]
 \centering\small
@@ -253,7 +261,7 @@ MNIST T2 & \TtwoRefLayerOneHi & \TtwoRefLayerOneMid & \TtwoRefLayerOneLo & \Ttwo
 \subsection{Equal budget: what the estimate buys}
 The tolerance experiment asks how much must be read for a guarantee.
 The budget experiment asks a different question: if every method reads the same $R$ blocks per query, how far is each from exact attention, and how often does the predicted class change?
-\Cref{tab:e2} answers it for the exact-trained MNIST model.
+\Cref{tab:e2} and \cref{fig:eb} answer it for the exact-trained MNIST model.
 Reading one block of 16, AERA-T's error is about half that of top-$k$ dropping (\EBerrAeraTOne{} against \EBerrTopkOne) and it changes \EBflipAeraTOne{} of the predictions against \EBflipTopkOne.
 At $R=4$ the numbers are \EBflipAeraTFour{} for AERA-T, \EBflipZeroFour{} for zero-order compensation and \EBflipTopkFour{} for dropping.
 With no block read at all, every method changes about 40\,\% of the predictions (\EBflipAeraZeroR{} for AERA-T), so the final attention layer matters to this classifier.
@@ -282,6 +290,13 @@ AERA-M & \EBerrAeraMOne & \EBerrAeraM & \EBerrAeraMFour & \EBflipAeraMOne & \EBf
 \caption{MNIST T0, final layer, $m=64$, \FlipImages{} test images. ``Predictions changed'' counts images whose class differs from the exact model's. Top-$k$ selection ranks blocks by the upper bound of their best score, as Quest does~\citep{tang2024quest}.}
 \label{tab:e2}
 \end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.55\linewidth]{figures/nb04_equal_budget.pdf}
+\caption{Median error at an equal budget of exactly read blocks, MNIST T0, final layer, $m=64$ (the data of \cref{tab:e2}, plus $R=0$ and $R=8$).}
+\label{fig:eb}
+\end{figure}
 
 \subsection{Certified decisions}
 Proving that the class did not change asks less than a tolerance on every output, and the global allocation can spend its reads where the decision is fragile.
@@ -320,7 +335,7 @@ Fashion T2 & \FTtwoDecCertCoarse & \FTtwoDecRefGlobal & \FTtwoDecRefUniform & \F
 
 \subsection{Decoding over a long cache}\label{sec:decode}
 In decoding, one new query attends to a cache that is written once and read by every later query, so the summaries are built once (\DecBuildS\,s for the largest cache, in float64) and their cost is spread over all later queries.
-\Cref{tab:decode} shows the largest cache, \DecNmax{} keys.
+\Cref{tab:decode} shows the largest cache, \DecNmax{} keys, and \cref{fig:decode} shows how time grows with the cache.
 With clustered keys AERA reads \DecRefClust{} of the blocks and \DecBytesClust{} of the bytes, summaries included, and answers a query \DecSpeedClust{} times faster than exact attention.
 The smooth sequence is harder: at $\tau_{\mathrm{rel}}=0.01$ some queries need more than half of the blocks, switch to the dense path, and the speed-up falls to \DecSpeedSmooth; at $\tau_{\mathrm{rel}}=0.05$ it is \DecSpeedSmoothLoose{} (\DecBytesSmoothLoose{} of the bytes).
 On i.i.d.\ Gaussian keys nothing can be certified cheaply, every query falls back to exact attention, and AERA is \DecSpeedGauss{} times as fast as exact, the price of the summary pass.
@@ -344,6 +359,13 @@ i.i.d.\ Gaussian & \DecExactMsGauss & \DecAeraMsGauss & \DecSpeedGauss$\times$ &
 \caption{One query against $n=\DecNmax$ cached keys, $d=d_v=64$, $m=64$, rank 4, $\tau_{\mathrm{rel}}=0.01$, float32, one CPU thread. Bytes read include the summaries.}
 \label{tab:decode}
 \end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/nb05_decode.pdf}
+\caption{Decoding one query against $n$ cached keys ($d=d_v=64$, $m=64$, rank 4, $\tau_{\mathrm{rel}}=0.01$, one CPU thread). Left: time per query. Right: exact time divided by AERA time.}
+\label{fig:decode}
+\end{figure}
 
 \subsection{A real language-model cache}\label{sec:llm}
 Does any of this carry over to a language model?
@@ -451,16 +473,22 @@ Making AERA useful for language models will need finer, query-aware grouping and
 \section{Reproducing v1}
 %=====================================================================
 All code is in the private project repository.
+{\small
 \begin{verbatim}
 python -m pytest -q tests                      # 26 tests
-python scripts/train.py --dataset mnist --lam 0   --out runs/mnist_T0
-python scripts/train.py --dataset mnist --lam 0.1 --out runs/mnist_T1
-...                                            # see README.md
-cd scripts && python bench_attention.py --model mnist_T0 --images 128
+bash scripts/train_queue.sh                    # all six CertViT runs, e.g.
+python scripts/train.py --dataset mnist --lam 0 --out runs/mnist_T0
+python scripts/train.py --dataset mnist --lam 0.1 --reg psi --out runs/mnist_T1
+python scripts/train.py --dataset mnist --lam 1 --reg coherence --out runs/mnist_T2
+cd scripts
+python bench_attention.py --model mnist_T0 --images 128 --flip_images 1000
 python bench_decision.py --model mnist_T0 --images 1000 --variants
-python bench_decode.py && python bench_llm.py --m 64
+python bench_decode.py
+python bench_llm.py --m 64 && python bench_llm.py --m 16
+python probe_llm_bounds.py
 python make_numbers.py && cd .. && python notebooks/_build.py
 \end{verbatim}
+}
 
 \bibliographystyle{plainnat}
 \bibliography{../research/refs}
