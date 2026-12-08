@@ -161,7 +161,7 @@ def main():
     M['EBflipAera'] = M.get('EBflipAeraT', NA)
 
     # ---------------------------------------------------------------- E3 / E4
-    sound_fail, dec_imgs = 0, 0
+    sound_fail, dec_imgs, dec_ratio = 0, 0, 0.0
     for run, tag in [('mnist_T0', ''), ('mnist_T1', 'Tone'), ('fashion_T0', 'F'), ('fashion_T1', 'FTone'),
                      ('mnist_T2', 'Ttwo'), ('fashion_T2', 'FTtwo')]:
         r = jload(f'decision_{run}.json')
@@ -174,6 +174,7 @@ def main():
                     return row[field]
         for row in r['e3']:
             sound_fail += int(not row['all_sound']); dec_imgs += row['images']
+            dec_ratio = max(dec_ratio, row['max_err_over_bound'])
         M[f'{tag}DecImages'] = big(e3v('global', 'images'))
         M[f'{tag}DecCertCoarse'] = pct(e3v('global', 'coarse_certified'))
         M[f'{tag}DecCert'] = pct(e3v('global', 'certified'))
@@ -197,6 +198,7 @@ def main():
             total_v += int(row['violations'])
     M['DecSoundFail'] = str(sound_fail)
     M['DecImagesTotal'] = big(dec_imgs)
+    M['DecMaxRatio'] = num(dec_ratio, 2)
 
     # ---------------------------------------------------------------- decode
     dec = jload('decode_threads1.json')

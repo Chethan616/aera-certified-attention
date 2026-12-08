@@ -93,10 +93,12 @@ for m in MODELS:
                 t = model.trunk(x[i:i+250]); q, k, v = model.final_qkv(t)
                 if name == 'exact':
                     o = F.scaled_dot_product_attention(q, k, v)
-                    if i < 500:
-                        p_ = torch.softmax(q @ k.transpose(-1, -2) / math.sqrt(q.shape[-1]), -1)
+                    if i < 1000:   # 16 images per batch: a full 1024 x 1024 attention matrix per head is large
+                        qs_, ks_ = q[:16], k[:16]
+                        p_ = torch.softmax(qs_ @ ks_.transpose(-1, -2) / math.sqrt(q.shape[-1]), -1)
                         ent.append((-(p_ * torch.log(p_.clamp_min(1e-30))).sum(-1) / math.log(k.shape[-2])).flatten())
-                        coh.append(block_coherence(q, k, 64, 1 / math.sqrt(q.shape[-1]), n_query=256).flatten())
+                        coh.append(block_coherence(qs_, ks_, 64, 1 / math.sqrt(q.shape[-1]), n_query=256).flatten())
+                        del p_
                 elif name == 'uniform': o = v.mean(-2, keepdim=True).expand_as(v)
                 else: o = torch.zeros_like(v)
                 correct += int((model.head(t, o).argmax(1) == y[i:i+250]).sum())
@@ -373,7 +375,7 @@ from aera.data import load
 for name in ('mnist_T0', 'mnist_T1', 'mnist_T2', 'fashion_T0', 'fashion_T1', 'fashion_T2'):
     if not os.path.exists(os.path.join('../runs', name, 'model.pt')): continue
     model = load_model(name); x, _ = load('fashion' if name.startswith('fashion') else 'mnist', False)
-    _, layers = capture(model, x[:16]); q, k, v = layers[-1]
+    _, layers = capture(model, x[:4]); q, k, v = layers[-1]
     st = spread_stats(q, k, v, 64, 0.25)
     rows.append(dict(setting=f'CertViT {name}, final layer, m=64', **{k_: st[k_] for k_ in ('true_range_mass_weighted_median', 'true_range_median', 'bound_over_true_median', 'top_block_mass_median')}))
 g = torch.Generator().manual_seed(3)
@@ -423,7 +425,7 @@ if os.path.exists(p):
         if len(r_):
             ax.plot(r_.iloc[0].per_layer, marker='o', ms=3, color=SLOTS[i], label=var)
     ax.set(xlabel='layer', ylabel='share of blocks read', ylim=(0, 1.02), title='Qwen2.5-0.5B, m = 16, tau_rel = 0.1')
-    ax.legend(fontsize=7.5)
+    ax.legend(fontsize=7.5, loc='upper left', bbox_to_anchor=(1.01, 1))
     plt.tight_layout(); savefig(fig, 'nb05_llm_oracle'); plt.show()
 '''),
 ]

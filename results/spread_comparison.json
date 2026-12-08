@@ -1,0 +1,44 @@
+{
+ "Qwen2.5-0.5B, contiguous, m=64":{
+  "true_range_mass_weighted_median":8.177139419,
+  "true_range_median":5.6497184842,
+  "bound_over_true_median":4.4113418812,
+  "top_block_mass_median":0.4906925449
+ },
+ "Qwen2.5-0.5B, pca_tree, m=64":{
+  "true_range_mass_weighted_median":7.5920468304,
+  "true_range_median":5.2032934098,
+  "bound_over_true_median":4.8402501081,
+  "top_block_mass_median":0.4866166749
+ },
+ "Qwen2.5-0.5B, contiguous, m=16":{
+  "true_range_mass_weighted_median":6.5519405491,
+  "true_range_median":3.8339000131,
+  "bound_over_true_median":4.0407336242,
+  "top_block_mass_median":0.4612475221
+ },
+ "Qwen2.5-0.5B, pca_tree, m=16":{
+  "true_range_mass_weighted_median":5.6883304167,
+  "true_range_median":3.4909162194,
+  "bound_over_true_median":4.6156368033,
+  "top_block_mass_median":0.4389541963
+ },
+ "CertViT mnist_T0, final layer, m=64":{
+  "true_range_mass_weighted_median":4.8256474927,
+  "true_range_median":2.9421663162,
+  "bound_over_true_median":1.0959110134,
+  "top_block_mass_median":0.2564563756
+ },
+ "CertViT mnist_T1, final layer, m=64":{
+  "true_range_mass_weighted_median":0.0030268319,
+  "true_range_median":0.0030267093,
+  "bound_over_true_median":2.8938536712,
+  "top_block_mass_median":0.0625550012
+ },
+ "synthetic clustered keys, m=64":{
+  "true_range_mass_weighted_median":1.49948129,
+  "true_range_median":1.5666104378,
+  "bound_over_true_median":2.8387957762,
+  "top_block_mass_median":0.9999975693
+ }
+}

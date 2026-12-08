@@ -1,0 +1,137 @@
+{
+ "model": "mnist_T1",
+ "e3": [
+  {
+   "m": 64,
+   "rank": "None",
+   "mode": "T",
+   "policy": "global",
+   "images": 1000,
+   "certified": 1.0,
+   "coarse_certified": 1.0,
+   "refined_frac_mean": 0.0,
+   "refined_frac_median": 0.0,
+   "refined_frac_p90": 0.0,
+   "refined_frac_max": 0.0,
+   "coarse_mac_ratio": 0.326171875,
+   "mac_ratio_mean": 0.326171875,
+   "iters_mean": 0.0,
+   "all_sound": true,
+   "max_err_over_bound": 0.16263462689173205,
+   "agreement": 1.0,
+   "acc": 0.978,
+   "exact_acc": 0.978,
+   "time_s": 108.4225025177002,
+   "refined_frac_hist": [
+    1000.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "m": 64,
+   "rank": "None",
+   "mode": "T",
+   "policy": "uniform",
+   "images": 1000,
+   "certified": 1.0,
+   "coarse_certified": 1.0,
+   "refined_frac_mean": 0.0,
+   "refined_frac_median": 0.0,
+   "refined_frac_p90": 0.0,
+   "refined_frac_max": 0.0,
+   "coarse_mac_ratio": 0.326171875,
+   "mac_ratio_mean": 0.326171875,
+   "iters_mean": 0.0,
+   "all_sound": true,
+   "max_err_over_bound": 0.16263462689173205,
+   "agreement": 1.0,
+   "acc": 0.978,
+   "exact_acc": 0.978,
+   "time_s": 105.06448769569397,
+   "refined_frac_hist": [
+    1000.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ ],
+ "e4": [
+  {
+   "tau_rel": 0.1,
+   "m": 64,
+   "mode": "T",
+   "images": 400,
+   "agreement": 1.0,
+   "acc": 0.9725,
+   "exact_acc": 0.9725,
+   "refined_frac_per_layer": [
+    0.0,
+    0.0
+   ],
+   "violations": 0.0
+  },
+  {
+   "tau_rel": 0.03,
+   "m": 64,
+   "mode": "T",
+   "images": 400,
+   "agreement": 1.0,
+   "acc": 0.9725,
+   "exact_acc": 0.9725,
+   "refined_frac_per_layer": [
+    0.0,
+    0.0
+   ],
+   "violations": 0.0
+  },
+  {
+   "tau_rel": 0.01,
+   "m": 64,
+   "mode": "T",
+   "images": 400,
+   "agreement": 1.0,
+   "acc": 0.9725,
+   "exact_acc": 0.9725,
+   "refined_frac_per_layer": [
+    0.0,
+    0.0
+   ],
+   "violations": 0.0
+  }
+ ]
+}

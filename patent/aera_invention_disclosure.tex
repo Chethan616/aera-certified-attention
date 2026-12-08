@@ -64,7 +64,7 @@ The problem solved is to compute attention while \emph{reading only part of the 
 \item \textbf{Summary-only certificate.} For a query, every block's contribution to both the numerator and the denominator of attention is estimated from its summary, together with a certified radius obtained from a two-sided exponential inequality (the \emph{sandwich}); no individual key is read.
 \item \textbf{Certificate-driven selective access with fallback.} Blocks are sorted by a weight derived from the certified radii. The processor fetches from memory and computes exactly only the shortest prefix of that order for which a guaranteed bound on the output error falls below the tolerance; this choice is provably optimal for the bound. If the prefix exceeds a budget, exact attention is computed. The output therefore satisfies the tolerance for every input, and an a-posteriori certificate is returned with it.
 \item \textbf{Decision-level certification with global allocation.} When the attention output feeds an affine classifier head, per-query certificates are converted into a bound on every logit difference. Refinement is allocated across all (query, head, block) items of a layer with one global sort, and continues until the bound is below the classification margin; the predicted class is then provably identical to the class under exact attention.
-\item \textbf{Certificate-aware training.} A differentiable form of the summary-only certificate is added to the training loss so that the trained network's keys and values can be certified with fewer exact reads.
+\item \textbf{Certificate-aware training.} A training loss shapes the keys and queries so that the trained network can be certified with fewer exact reads. The preferred form is scale-invariant: the share of the variance of each query's attention scores that lies inside blocks, which is zero exactly when the summary certificate is free and cannot be lowered by making attention uniform. (A loss on the certificate itself, tried first, was minimised by uniform attention; see \cref{sec:evidence}.)
 \item \textbf{Multi-scale layout and packed index.} Tokens of a 2-D feature map are stored in Morton (Z-) order, so every aligned square window of side $2^k$ is a contiguous run of memory and one layout serves several block sizes. For decoding, the summaries are packed so that the summary pass and the estimate of all unread blocks are a few matrix-vector products over contiguous arrays.
 \end{enumerate}
 
@@ -72,10 +72,10 @@ The problem solved is to compute attention while \emph{reading only part of the 
 The method changes how the processor uses its memory hierarchy and arithmetic units, and its output carries a guarantee that a skipped computation did not change the result beyond a stated bound.
 Measured effects in version~1 (details in \cref{sec:evidence}):
 \begin{itemize}[nosep]
-\item \textbf{Memory traffic.} In single-query decoding over \DecNmax{} cached keys, AERA read \DecBytesClust{} of the key/value bytes per query (summaries included) when the keys were clustered, and \DecBytesSmoothLoose{} for a smooth key sequence at $\tau_{\rm rel}=0.05$, with a certified error bound below the tolerance for every query.
-\item \textbf{Latency.} On one CPU core the same queries ran \DecSpeedClust{} times faster than exact attention for clustered keys and \DecSpeedSmoothLoose{} times faster for the smooth sequence (\DecSpeedSmooth{} times at the tighter $\tau_{\rm rel}=0.01$).
-\item \textbf{Fidelity guarantee.} Over \TotalQueriesM{} million certified attention outputs, the true error never exceeded the certificate (\TotalViolations{} violations). Every decision served through the decision-level procedure was identical to the exact network's decision, and each came with a proof.
-\item \textbf{Adaptivity instead of silent failure.} On i.i.d.\ Gaussian keys and on the cache of a pretrained language model (\cref{sec:evidence}), the method found that it could not certify cheaply and read all or nearly all blocks. Its cost rose (\DecSpeedGauss{} times the speed of exact attention on Gaussian keys), but every output stayed within the tolerance.
+\item In single-query decoding over \DecNmax{} cached keys, AERA read \DecBytesClust{} of the key/value bytes per query (summaries included) when the keys were clustered, and \DecBytesSmoothLoose{} for a smooth key sequence at $\tau_{\rm rel}=0.05$, with a certified error bound below the tolerance for every query.
+\item On one CPU core the same queries ran \DecSpeedClust{} times faster than exact attention for clustered keys and \DecSpeedSmoothLoose{} times faster for the smooth sequence (\DecSpeedSmooth{} times at the tighter $\tau_{\rm rel}=0.01$).
+\item Over \TotalQueriesM{} million certified attention outputs, the true error never exceeded the certificate (\TotalViolations{} violations). Every decision served through the decision-level procedure was identical to the exact network's decision, and each came with a proof.
+\item On i.i.d.\ Gaussian keys and on the cache of a pretrained language model (\cref{sec:evidence}), the method found that it could not certify cheaply and read all or nearly all blocks. Its cost rose (\DecSpeedGauss{} times the speed of exact attention on Gaussian keys), but every output stayed within the tolerance.
 \end{itemize}
 These are effects on the functioning of the computing system (fewer memory transfers and arithmetic operations, bounded numerical deviation of a hardware computation), which is the kind of technical contribution relevant to Section~3(k) of the Patents Act, 1970 (\cref{sec:filing}).
 
@@ -114,7 +114,11 @@ Since each $\mathrm{cert}_{t,h}$ is bounded by a sum over unread blocks, the dec
 One sort over all items of the layer gives the optimal reading order for this bound. Refinement proceeds along that order with a target that halves until an a-posteriori check passes; the set of read items only grows, so no work is repeated, and exact attention is the last step.
 
 \subsection{Certificate-aware training}
-During training, for sampled queries, the summary-only certificate $\Psi_q=\sum_bg_b/D_0$ is computed differentiably (ball and box range bounds, full moments), normalised by the mean value norm, and the loss $\lambda\,\mathbb E_q\log(1+\Psi_q/\tau_{\rm ref})$ is added to the task loss. Training still uses exact attention.
+During training, for sampled queries $q$ with scores $z_j=s\,q^\top k_j$, the block-coherence ratio
+\[
+\frac{W_q}{T_q}=\frac{\sum_b\sum_{j\in b}(z_j-\bar z_b)^2}{\sum_j(z_j-\bar z)^2}=\frac{q^\top\bigl(\sum_bS_b\bigr)q}{q^\top S_{\rm tot}\,q}
+\]
+is added to the task loss with a weight $\lambda$ ($\bar z_b$: block mean, $\bar z$: overall mean, $S_{\rm tot}$: scatter matrix of all keys). It is a generalised Rayleigh quotient, invariant to the scale of the scores, and zero exactly when every block is constant along the query, in which case $\eta_b=Q_b=0$ and the summary certificate vanishes. An alternative loss uses the summary-only certificate directly, $\lambda\,\mathbb E_q\log(1+\Psi_q/\tau_{\rm ref})$ with $\Psi_q=\sum_bg_b/D_0$; in our experiments it drove attention to uniform, so it should be combined with a term that keeps attention informative. Training still uses exact attention.
 
 \subsection{System embodiment}
 \Cref{fig:system} shows a hardware arrangement. Summaries reside in fast memory; full key/value blocks reside in slower memory. A certificate unit evaluates the summary pass and the sort, and a fetch unit transfers only the selected blocks. The same flow runs as software on a CPU or GPU, as in version~1.
@@ -140,14 +144,16 @@ During training, for sampled queries, the summary-only certificate $\Psi_q=\sum_
 Block sizes from a hierarchy (Morton order makes $4\times4$, $8\times8$, $16\times16$ windows contiguous at once), multi-level refinement that splits a block into sub-blocks with their own summaries before reading keys, tiles of queries sharing one refined set (any union of sufficient sets is sufficient), use in language, audio, video and point-cloud transformers, and use in encoder, decoder or cross-attention.
 
 \section{Experimental evidence (version 1)}\label{sec:evidence}
-Software: PyTorch, CPU only. Models: a 135\,k-parameter vision transformer with 1024 tokens per image, trained on MNIST and Fashion-MNIST, test accuracy \AccMnistTzero{} and \AccFashionTzero{} with exact attention.
+Software: PyTorch, CPU only. Models: a \Params{}-parameter vision transformer with 1024 tokens per image, trained on MNIST and Fashion-MNIST, test accuracy \AccMnistTzero{} and \AccFashionTzero{} with exact attention.
+Every figure below is produced by the scripts in the project repository and collected automatically into the report.
 \begin{itemize}[nosep]
-\item Certificate soundness: \TotalViolations{} violations over \TotalQueriesM{} million certified attention queries of the trained models, and none in synthetic tests.
-\item Tightness: for synthetic blocks with spread $\max|x_j|\in[2,4)$, the midpoint certificate is within \SynTightM{}$\times$ of the true error, against \SynTightTaylor{}$\times$ for the Lagrange-remainder bound of prior compensated attention.
-\item Equal budget (2 of 16 blocks read, MNIST): median output error \EBerrTopk{} for top-$k$ dropping, \EBerrZero{} for zero-order compensation, \EBerrAeraT{} for AERA; predictions changed for \EBflipTopk{} of test images under top-$k$ dropping and \EBflipAera{} under AERA.
-\item Decision certification (MNIST, exact-trained model): \DecCertCoarse{} of test images certified from summaries alone; on average \DecRefGlobal{} of the attention items read exactly with the global allocation against \DecRefUniform{} with a uniform tolerance; every decision certified and identical to the exact model.
-\item Certificate-aware training (MNIST): test accuracy \AccMnistTone{} (exact-trained: \AccMnistTzero{}); share of blocks read at $\tau_{\rm rel}=0.03$ in the final layer: \ToneRefMid{} against \TzeroRefMid{}.
-\item Decoding over \DecNmax{} cached keys: \DecSpeedClust{}$\times$ (clustered), \DecSpeedSmooth{}$\times$ (smooth sequence) and \DecSpeedGauss{}$\times$ (i.i.d.\ Gaussian keys, exact fallback) relative to exact attention on one core.
+\item \TotalViolations{} violations: the error never exceeded the certificate in \TotalQueriesM{} million certified outputs of the trained models, in synthetic tests, in \DecQueries{} decoding queries (up to float32 rounding of exact attention) or in \LlmQueries{} outputs on a language-model cache.
+\item For synthetic blocks with a within-block score range of 2 to 4, the midpoint certificate is \SynTightM{} times the true error, against \SynTightTaylor{} times for the Lagrange-remainder bound of prior compensated attention.
+\item Equal budget (2 of 16 blocks read, MNIST, exact-trained model): median output error \EBerrTopk{} for top-$k$ dropping, \EBerrZero{} for zero-order compensation, \EBerrAeraT{} for AERA; the predicted class changed for \EBflipTopk{} of test images under dropping, \EBflipZero{} under zero-order compensation and \EBflipAeraT{} under AERA.
+\item Every decision was proved identical to the exact network's. On the exact-trained MNIST model this needed \DecRefGlobal{} of the (query, head, block) items with the global allocation against \DecRefUniform{} with a uniform tolerance; on the model trained with the block-coherence loss it needed \TtwoDecRefGlobal{}.
+\item With the block-coherence loss (MNIST), test accuracy was \AccMnistTtwo{} (exact-trained: \AccMnistTzero{}) and the share of blocks read at $\tau_{\rm rel}=0.03$ in the final layer fell from \TzeroRefMid{} to \TtwoRefMid{}. Using the certificate itself as the loss drove the attention to uniform (entropy \EntMnistTone{} of its maximum; same accuracy, \AblUniformMnistTone{}, with attention replaced by a plain average), which makes certification trivial and the attention useless.
+\item Decoding over \DecNmax{} cached keys on one core: \DecSpeedClust{} times faster than exact attention for clustered keys, \DecSpeedSmoothLoose{} times for a smooth sequence at $\tau_{\rm rel}=0.05$, and \DecSpeedGauss{} times (exact fallback) for i.i.d.\ Gaussian keys.
+\item Language-model cache (Qwen2.5-0.5B, 4096 tokens): no saving. AERA read \LlmRefMin{} of 64-token blocks at every tolerance. An oracle experiment showed that a perfect range summary would lower this to \LlmProbeOracleHi{} (\LlmProbeOracleSixteenHi{} with 16-token blocks); the rest is genuine score spread inside blocks. This is the main gap between v1 and the commercially important use.
 \end{itemize}
 
 \section{Draft claims}
@@ -173,7 +179,7 @@ forming item weights for all (query, head, block) items from the certified error
 reading exactly the items in decreasing order of weight until the resulting bound on every class-score difference is smaller than the corresponding margin; and
 outputting the class together with an indication that it equals the class obtained with exact attention.
 \item The method of claim 8, wherein the reading proceeds in rounds with a decreasing target on the sum of weights of unread items, items read in earlier rounds are kept, and exact attention is computed if a final round fails.
-\item A method of training a neural network comprising an attention layer, comprising adding to a task loss a differentiable function of the summary-only certified error radius of claim 1 evaluated on sampled queries, and updating parameters by gradient descent.
+\item A method of training a neural network comprising an attention layer whose keys are grouped into blocks, comprising: computing, for sampled queries, the ratio of the within-block variance of the attention scores to their total variance; adding a weighted mean of the ratio to a task loss; and updating parameters by gradient descent, whereby the trained network's attention can be certified by the method of claim 1 with fewer blocks read.
 \item A system comprising a first memory storing the block summaries of claim 1, a second memory storing the key and value vectors, and a processing unit configured to perform steps (b) to (f) of claim 1 such that key and value vectors of unselected blocks are not transferred from the second memory.
 \item A non-transitory computer-readable medium storing instructions that, when executed by a processor, perform the method of any of claims 1 to 10.
 \end{enumerate}
@@ -204,6 +210,6 @@ A formal prior-art search (Indian Patent Advanced Search System, Google Patents,
 \end{enumerate}
 
 \section{What to prepare next}
-A prior-art search report; a hardware-oriented embodiment with a byte-level traffic model for a GPU memory hierarchy; results on a pretrained language model (KV-cache decoding) and a pretrained vision transformer, since these show the technical effect where it matters commercially; and a fused GPU kernel with measured wall-clock and energy figures.
+A prior-art search report; a hardware-oriented embodiment with a byte-level traffic model for a GPU memory hierarchy; a fused GPU kernel with measured wall-clock and energy figures; and, most important, a positive result on a pretrained language model's KV cache (tighter range summaries, query-aware grouping, short fine-tuning with the block-coherence loss), since v1 shows no saving there and that is where the technical effect matters commercially. The provisional application can be filed on the v1 material; the complete specification, due 12 months later, should include these results.
 
 \end{document}

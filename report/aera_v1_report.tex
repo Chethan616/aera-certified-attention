@@ -157,7 +157,276 @@ Certificates are evaluated in float64 against exact attention in float64.
 With $d_h=16$, the coarse pass alone costs 33\,\% of exact attention at $m=64$ with full moments and 13\,\% with rank-4 moments; at $m=16$ with full moments it costs more than exact attention.
 Wall-clock time is measured only for decoding (\cref{sec:decode}), on one CPU thread.
 
-%%RESULTS%%
+%=====================================================================
+\section{Results}
+%=====================================================================
+Every number in this section is generated from the JSON files in \texttt{results/} by \texttt{scripts/make\_numbers.py}; none is typed by hand.
+
+\subsection{Training}\label{sec:res-train}
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+& & & \multicolumn{2}{c}{test accuracy} & \multicolumn{3}{c}{final attention layer}\\
+\cmidrule(lr){4-5}\cmidrule(l){6-8}
+Data & Regime & Minutes & exact & uniform attn. & entropy & $W/T$ & $\Psi_{\mathrm{rel}}$\\
+\midrule
+MNIST & T0 & \TrainMinMnistTzero & \AccMnistTzero & \AblUniformMnistTzero & \EntMnistTzero & \CohTestMnistTzero & \CoarseCertMnistTzero\\
+MNIST & T1 (certificate loss) & \TrainMinMnistTone & \AccMnistTone & \AblUniformMnistTone & \EntMnistTone & \CohTestMnistTone & \CoarseCertMnistTone\\
+MNIST & T2 (block coherence) & \TrainMinMnistTtwo & \AccMnistTtwo & \AblUniformMnistTtwo & \EntMnistTtwo & \CohTestMnistTtwo & \CoarseCertMnistTtwo\\
+Fashion & T0 & \TrainMinFashionTzero & \AccFashionTzero & \AblUniformFashionTzero & \EntFashionTzero & \CohTestFashionTzero & \CoarseCertFashionTzero\\
+Fashion & T1 (certificate loss) & \TrainMinFashionTone & \AccFashionTone & \AblUniformFashionTone & \EntFashionTone & \CohTestFashionTone & \CoarseCertFashionTone\\
+Fashion & T2 (block coherence) & \TrainMinFashionTtwo & \AccFashionTtwo & \AblUniformFashionTtwo & \EntFashionTtwo & \CohTestFashionTtwo & \CoarseCertFashionTtwo\\
+\bottomrule
+\end{tabular}
+\caption{CertViT after two epochs. ``Uniform attn.'': test accuracy when the final attention is replaced by the mean of the values (first 2000 test images). Entropy of the final attention as a fraction of its maximum $\ln 1024$ (1 = uniform), median over queries. $W/T$: share of the logit spread inside $8\times8$ windows, on test images. $\Psi_{\mathrm{rel}}$: summary-only certificate relative to the mean value norm, last 250 training steps. Minutes are wall-clock on shared cores and only roughly comparable.}
+\label{tab:train}
+\end{table}
+%%TRAIN-TEXT%%
+
+\subsection{Soundness}
+Across all trained models, layers, block sizes, ranks, modes and tolerances, we checked \TotalQueries{} certified attention outputs against exact float64 attention.
+The error never exceeded the certificate, and the largest error was \MaxErrOverTau{} of the tolerance.
+Counting the synthetic tests, the decoding benchmark and the language-model cache, the number of violations is \TotalViolations.
+
+\subsection{Cost of certified attention on learned features}
+\Cref{tab:e1} counts the blocks AERA must read to meet a tolerance on every output.
+On the exact-trained model this is expensive.
+In the final layer, AERA-M reads \TzeroRefHi{} of the $8\times8$ blocks at $\tau_{\mathrm{rel}}=0.1$ and \TzeroRefMid{} at 0.03; with the coarse pass included, that is more multiply-adds than exact attention (\TzeroMacMid{} at 0.03).
+The first layer is cheaper (\TzeroRefLayerOneHi{} at 0.1), and $4\times4$ blocks need fewer blocks read, but their coarse pass costs more than it saves.
+The certificate of earlier compensated attention (Taylor expansion with a Lagrange remainder, same estimate) reads more in every setting: \TzeroRefTaylorHi{} at 0.1 and \TzeroRefTaylorMid{} at 0.03.
+
+%%E1-TRAINED%%
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& \multicolumn{4}{c}{final layer: share of blocks read at $\tau_{\mathrm{rel}}=$} & \multicolumn{2}{c}{multiply-adds vs exact at 0.03}\\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+Model & 0.1 & 0.03 & 0.01 & 0.003 & full & rank 4\\
+\midrule
+MNIST T0 & \TzeroRefHi & \TzeroRefMid & \TzeroRefLo & \TzeroRefVLo & \TzeroMacMid & \TzeroMacRankFourMid\\
+MNIST T1 & \ToneRefHi & \ToneRefMid & \ToneRefLo & \ToneRefVLo & \ToneMacMid & \ToneMacRankFourMid\\
+MNIST T2 & \TtwoRefHi & \TtwoRefMid & \TtwoRefLo & \TtwoRefVLo & \TtwoMacMid & \TtwoMacRankFourMid\\
+Fashion T0 & \FTzeroRefHi & \FTzeroRefMid & \FTzeroRefLo & \FTzeroRefVLo & \FTzeroMacMid & \FTzeroMacRankFourMid\\
+Fashion T1 & \FToneRefHi & \FToneRefMid & \FToneRefLo & \FToneRefVLo & \FToneMacMid & \FToneMacRankFourMid\\
+Fashion T2 & \FTtwoRefHi & \FTtwoRefMid & \FTtwoRefLo & \FTtwoRefVLo & \FTtwoMacMid & \FTtwoMacRankFourMid\\
+\midrule
+\multicolumn{7}{@{}l}{\emph{first attention layer}}\\
+MNIST T0 & \TzeroRefLayerOneHi & \TzeroRefLayerOneMid & \TzeroRefLayerOneLo & \TzeroRefLayerOneVLo & & \\
+MNIST T1 & \ToneRefLayerOneHi & \ToneRefLayerOneMid & \ToneRefLayerOneLo & \ToneRefLayerOneVLo & & \\
+MNIST T2 & \TtwoRefLayerOneHi & \TtwoRefLayerOneMid & \TtwoRefLayerOneLo & \TtwoRefLayerOneVLo & & \\
+\bottomrule
+\end{tabular}
+\caption{Tolerance mode, AERA-M, $m=64$ ($8\times8$ windows), full moments, all 1024 queries and 4 heads of 128 test images. ``Multiply-adds'' include the coarse pass.}
+\label{tab:e1}
+\end{table}
+
+\subsection{Equal budget: what the estimate buys}
+The tolerance experiment asks how much must be read for a guarantee.
+The budget experiment asks a different question: if every method reads the same $R$ blocks per query, how far is each from exact attention, and how often does the predicted class change?
+\Cref{tab:e2} answers it for the exact-trained MNIST model.
+Reading one block of 16, AERA-T's error is about half that of top-$k$ dropping (\EBerrAeraTOne{} against \EBerrTopkOne) and it changes \EBflipAeraTOne{} of the predictions against \EBflipTopkOne.
+At $R=4$ the numbers are \EBflipAeraTFour{} for AERA-T, \EBflipZeroFour{} for zero-order compensation and \EBflipTopkFour{} for dropping.
+With no block read at all, every method changes about 40\,\% of the predictions (\EBflipAeraZeroR{} for AERA-T), so the final attention layer matters to this classifier.
+
+Two details are worth recording.
+First, almost all of the gain comes from the estimate, not from the selection: with Quest's selection, AERA-T's median error is within 2\,\% of AERA-T with its own selection at $m=64$, and within 7\,\% at $m=16$.
+Second, at small budgets AERA-M is the worst method of all, worse even than dropping (\EBflipAeraMOne{} of predictions changed at $R=1$).
+The midpoint of the sandwich is the best centre for a certificate, but when the spread is large it sits far from the true value, while $m+Q_b/2$ is a much better point estimate.
+AERA-T is the estimate to serve; AERA-M is the one whose certificate is tightest (\cref{sec:noticed}).
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& \multicolumn{3}{c}{median error / mean $\norm{v-\mu}$} & \multicolumn{3}{c}{predictions changed}\\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Method ($R$ of 16 blocks read) & $R=1$ & $R=2$ & $R=4$ & $R=1$ & $R=2$ & $R=4$\\
+\midrule
+top-$k$ dropping & \EBerrTopkOne & \EBerrTopk & \EBerrTopkFour & \EBflipTopkOne & \EBflipTopk & \EBflipTopkFour\\
+zero-order compensation & \EBerrZeroOne & \EBerrZero & \EBerrZeroFour & \EBflipZeroOne & \EBflipZero & \EBflipZeroFour\\
+AERA-T estimate, top-$k$ selection & \EBerrAeraTqOne & \EBerrAeraTq & \EBerrAeraTqFour & \EBflipAeraTqOne & \EBflipAeraTq & \EBflipAeraTqFour\\
+AERA-T & \EBerrAeraTOne & \EBerrAeraT & \EBerrAeraTFour & \EBflipAeraTOne & \EBflipAeraT & \EBflipAeraTFour\\
+AERA-M & \EBerrAeraMOne & \EBerrAeraM & \EBerrAeraMFour & \EBflipAeraMOne & \EBflipAeraM & \EBflipAeraMFour\\
+\bottomrule
+\end{tabular}
+\caption{MNIST T0, final layer, $m=64$, \FlipImages{} test images. ``Predictions changed'' counts images whose class differs from the exact model's. Top-$k$ selection ranks blocks by the upper bound of their best score, as Quest does~\citep{tang2024quest}.}
+\label{tab:e2}
+\end{table}
+
+\subsection{Certified decisions}
+Proving that the class did not change asks less than a tolerance on every output, and the global allocation can spend its reads where the decision is fragile.
+\Cref{tab:e3} shows what it costs.
+On MNIST T0 no image could be certified from summaries alone; the global allocation read \DecRefGlobal{} of the (query, head, block) items on average, against \DecRefUniform{} for one per-query tolerance derived from the margin.
+Over all models and variants, \DecImagesTotal{} decisions were served this way.
+Every one was certified before the exact fallback, every certified class equalled the exact model's class, and the bound on the logit differences held in every case (\DecSoundFail{} failures); the true change was at most \DecMaxRatio{} of the bound.
+Rank-4 summaries read about as many items as full ones (\DecRefRankFour) at a smaller coarse cost, which brings the total for T0 just under exact attention (\DecMacRankFour{} of its multiply-adds).
+
+%%E3-TRAINED%%
+
+\paragraph{Both layers served by AERA.}
+We also replaced both attention layers by AERA-T at a fixed tolerance on 400 test images.
+v1 cannot prove anything here, because the first layer's error passes through LayerNorm and an MLP, but the measurement is still informative.
+For MNIST T0 at $\tau_{\mathrm{rel}}=0.1$ the predictions agreed with the exact model on \AllAgreeHi{} of images while reading \AllRefOneHi{} and \AllRefTwoHi{} of the blocks in the two layers; at 0.01 the agreement was \AllAgreeLo{} with \AllRefOneLo{} and \AllRefTwoLo{} read.
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+& certified from & \multicolumn{2}{c}{items read (mean)} & multiply-adds & same class \\
+\cmidrule(lr){3-4}
+Model & summaries alone & global & uniform & global & as exact \\
+\midrule
+MNIST T0 & \DecCertCoarse & \DecRefGlobal & \DecRefUniform & \DecMacGlobal & \DecAgree\\
+MNIST T1 & \ToneDecCertCoarse & \ToneDecRefGlobal & \ToneDecRefUniform & \ToneDecMacGlobal & \ToneDecAgree\\
+MNIST T2 & \TtwoDecCertCoarse & \TtwoDecRefGlobal & \TtwoDecRefUniform & \TtwoDecMacGlobal & \TtwoDecAgree\\
+Fashion T0 & \FDecCertCoarse & \FDecRefGlobal & \FDecRefUniform & \FDecMacGlobal & \FDecAgree\\
+Fashion T1 & \FToneDecCertCoarse & \FToneDecRefGlobal & \FToneDecRefUniform & \FToneDecMacGlobal & \FToneDecAgree\\
+Fashion T2 & \FTtwoDecCertCoarse & \FTtwoDecRefGlobal & \FTtwoDecRefUniform & \FTtwoDecMacGlobal & \FTtwoDecAgree\\
+\bottomrule
+\end{tabular}
+\caption{Final layer served by AERA-T ($m=64$, full moments) and refined until the class is proved equal to the exact model's class, \DecImages{} test images per model. ``Items'' are (query, head, block) triples.}
+\label{tab:e3}
+\end{table}
+
+\subsection{Decoding over a long cache}\label{sec:decode}
+In decoding, one new query attends to a cache that is written once and read by every later query, so the summaries are built once (\DecBuildS\,s for the largest cache, in float64) and their cost is spread over all later queries.
+\Cref{tab:decode} shows the largest cache, \DecNmax{} keys.
+With clustered keys AERA reads \DecRefClust{} of the blocks and \DecBytesClust{} of the bytes, summaries included, and answers a query \DecSpeedClust{} times faster than exact attention.
+The smooth sequence is harder: at $\tau_{\mathrm{rel}}=0.01$ some queries need more than half of the blocks, switch to the dense path, and the speed-up falls to \DecSpeedSmooth; at $\tau_{\mathrm{rel}}=0.05$ it is \DecSpeedSmoothLoose{} (\DecBytesSmoothLoose{} of the bytes).
+On i.i.d.\ Gaussian keys nothing can be certified cheaply, every query falls back to exact attention, and AERA is \DecSpeedGauss{} times as fast as exact, the price of the summary pass.
+Short caches do not pay: at 16\,384 keys AERA only breaks even on clustered keys, and at \DecNmin{} keys it is three to five times slower in every family, because the fixed cost of a call in PyTorch (about 0.3\,ms) exceeds exact attention itself.
+The summaries take \DecSummaryFrac{} of the bytes of the keys and values at rank 4.
+Over \DecQueries{} decoding queries, AERA's error never exceeded its certificate by more than the rounding error of float32 exact attention.
+
+The first version of the index gathered the summaries of every approximated block before summing them; replacing the gather by masked matrix-vector products over the packed arrays made a query 2.5 times faster with the same output.
+At the largest cache the remaining time is mostly the read of the summaries themselves, so the next gains are smaller summaries (lower rank, 16-bit storage) and a fused kernel.
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Keys & exact (ms) & AERA (ms) & speed-up & blocks read & bytes read\\
+\midrule
+clustered & \DecExactMsClust & \DecAeraMsClust & \DecSpeedClust$\times$ & \DecRefClust & \DecBytesClust\\
+smooth sequence & \DecExactMsSmooth & \DecAeraMsSmooth & \DecSpeedSmooth$\times$ & \DecRefSmooth & \DecBytesSmooth\\
+i.i.d.\ Gaussian & \DecExactMsGauss & \DecAeraMsGauss & \DecSpeedGauss$\times$ & \DecRefGauss & \DecBytesGauss\\
+\bottomrule
+\end{tabular}
+\caption{One query against $n=\DecNmax$ cached keys, $d=d_v=64$, $m=64$, rank 4, $\tau_{\mathrm{rel}}=0.01$, float32, one CPU thread. Bytes read include the summaries.}
+\label{tab:decode}
+\end{table}
+
+\subsection{A real language-model cache}\label{sec:llm}
+Does any of this carry over to a language model?
+We took Qwen2.5-0.5B (24 layers, 14 query heads sharing 2 key/value heads, rotary positions), filled its cache with a \LlmCtx-token prefix of technical English, and served the attention of the next 64 tokens to that prefix with AERA, for every layer and head (\LlmHeads{} pairs).
+
+It does not, in v1.
+AERA read \LlmRefMin{} of the 64-token blocks at every tolerance from $\tau_{\mathrm{rel}}=0.1$ down to 0.01, and \LlmRefMinSixteen{} of the 16-token blocks.
+With the coarse pass, that is more work than exact attention.
+Grouping the keys with a PCA tree instead of by position did not change this.
+The certificates held (\LlmViolations{} violations in \LlmQueries{} certified outputs), and at an equal budget of one block in eight AERA-T was still the most accurate method: median error \LlmEBAeraTContig{} against \LlmEBZeroContig{} for zero-order compensation and \LlmEBTopkContig{} for dropping (relative to the mean value norm, $m=64$, contiguous blocks).
+
+The reason is the spread of scores inside a block.
+For the blocks that carry the attention mass, the logits inside one 64-token block span \LlmSpreadWContig{} nats (median weighted by attention mass), against \SpreadWMnistTzero{} in the final layer of CertViT T0 and \SpreadWClustered{} for the synthetic clustered keys.
+The larger difference is in the bound: the summary's range bound $\eta$ is \LlmBoundRatioContig{} times the true range on the language model (median) but only \BoundRatioMnistTzero{} times on CertViT T0.
+Ball and box bounds lose accuracy as the head dimension grows (64 here, 16 in CertViT), and the certificate grows like $e^{\eta}$, so both effects matter.
+\Cref{tab:oracle} separates them.
+Replacing $\eta$ by the true range, which is still a valid bound but needs every key, brings the share of blocks read down to \LlmProbeOracleHi{} ($m=64$) and \LlmProbeOracleSixteenHi{} ($m=16$).
+Keeping the attention sink and 60 other outlier tokens per head in a block that is always read changes nothing.
+So a perfect range summary would save a fifth of the 64-token blocks and two fifths of the 16-token blocks; the rest is spread that a block-level bound cannot certify at these tolerances.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{$m=64$} & \multicolumn{2}{c}{$m=16$}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Range bound $\eta$ & $\tau_{\mathrm{rel}}=0.1$ & 0.03 & 0.1 & 0.03\\
+\midrule
+from the summary (AERA) & \LlmProbeSummHi & \LlmProbeSummMid & \LlmProbeSummSixteenHi & \LlmProbeSummSixteenMid\\
+from the summary, outliers always read & \LlmProbeSummOutHi & \LlmProbeSummOutMid & \LlmProbeSummOutSixteenHi & \LlmProbeSummOutSixteenMid\\
+true range (oracle) & \LlmProbeOracleHi & \LlmProbeOracleMid & \LlmProbeOracleSixteenHi & \LlmProbeOracleSixteenMid\\
+true range, outliers always read & \LlmProbeOracleOutHi & \LlmProbeOracleOutMid & \LlmProbeOracleOutSixteenHi & \LlmProbeOracleOutSixteenMid\\
+\bottomrule
+\end{tabular}
+\caption{Qwen2.5-0.5B cache: share of blocks AERA-M must read (full moments, all 24 layers and 14 heads, 64 queries). The oracle uses the true within-block range, which is a valid bound but is not available from a summary.}
+\label{tab:oracle}
+\end{table}
+
+%=====================================================================
+\section{What we noticed}\label{sec:noticed}
+%=====================================================================
+\paragraph{The certificate held everywhere.}
+No experiment produced an error above its certificate: \TotalViolations{} violations across trained vision models, synthetic caches and the language-model cache.
+This includes regimes where the certificate was useless for saving work, which is what a guarantee is for.
+
+\paragraph{The certificate is tight where spreads are large, loose where they are small.}
+On synthetic blocks with a within-block range of 2 to 4 nats, the AERA-M certificate was \SynTightM{} times the true error, against \SynTightTaylor{} times for the Lagrange-remainder bound used by earlier compensated attention.
+On learned features, where most blocks have small spreads, the median ratio was \TzeroTightM{} (MNIST T0, final layer, $\tau_{\mathrm{rel}}=0.03$): there the bound is driven by its worst-case terms ($U_\infty$, the value spread $\omega_b$) more than by the exponential.
+
+\paragraph{AERA-T estimates, AERA-M certifies.}
+The second-order value $m+Q_b/2$ is the better point estimate; the midpoint of the sandwich is the better centre for a bound.
+At equal budget AERA-T had the lowest error of every method we tried, and AERA-M the highest at small budgets.
+A natural v2 change is to serve the AERA-T output with the AERA-M radius widened by the distance between the two estimates, which is sound and gets the best of both.
+
+\paragraph{The range bound is the lever.}
+The certificate grows like $e^{\eta}$ in the block's range bound, so a bound that is a few times too large costs orders of magnitude.
+On the language-model cache the summary's bound was \LlmBoundRatioContig{} times the true range, and the oracle experiment showed that removing that gap alone would save a fifth to two fifths of the blocks.
+Better range summaries (more principal directions, sub-block boxes) are the cheapest improvement available.
+
+%%NOTICED-TRAINING%%
+
+\paragraph{Global allocation helps, but less than training.}
+Allocating refinement over all (query, head, block) items at once read \DecRefGlobal{} of the items against \DecRefUniform{} for a per-query tolerance on MNIST T0.
+The theorem guarantees it is never worse; in practice the gain is a few points, while the choice of training loss moves the same number by tens of points (\cref{tab:e3}).
+
+\paragraph{Speed needs long caches and structure.}
+Measured in time, AERA paid off only above about 16\,000 cached keys and only when keys had structure (clusters, or smooth sequences at a loose tolerance).
+At small sizes a PyTorch call costs more than exact attention, and on unstructured keys the summary pass is pure overhead (\DecSpeedGauss{} times the speed of exact attention).
+The method never returned a wrong answer in those cases; it returned a slow one.
+
+\paragraph{Language-model caches are a different regime.}
+Within a 64-token chunk of a real cache, scores spread over \LlmSpreadWContig{} nats where attention mass sits (\SpreadWMnistTzero{} in CertViT T0), and the range bound is \LlmBoundRatioContig{} times too large in 64-dimensional heads.
+Block summaries at this granularity cannot certify that cheaply, with or without outlier tokens held out.
+Making AERA useful for language models will need finer, query-aware grouping and probably fine-tuning with a coherence loss, which is the main open problem for v2.
+
+%=====================================================================
+\section{Limitations of v1}
+%=====================================================================
+\begin{itemize}[nosep]
+\item The models are small, trained for two epochs with one seed, on two easy datasets. Differences of a few tenths of a percent in accuracy are within run-to-run noise, which we did not measure.
+\item With $d_h=16$, a block summary is not much smaller than the block. The coarse pass alone costs 13 to 33\,\% of exact attention at $m=64$, so the multiply-add savings on CertViT are bounded well below what the share of blocks read would suggest. The summary/block ratio improves with larger heads ($d_h=64$ in the decoding benchmark) and longer blocks.
+\item Wall-clock time is measured only for single-query decoding, on one CPU thread, in PyTorch. Batched attention over 1024 tokens is not faster in wall-clock time in v1: the gather of selected blocks costs more than the multiply-adds it saves. A fused kernel is needed before speed claims on a GPU.
+\item Decision certificates cover the final attention layer only. Errors in the first layer pass through LayerNorm and an MLP, which v1 does not bound, so ``AERA in every layer'' is measured, not proved.
+\item The float32 decode index is checked against float64 exact attention; its certificate is not proved under floating-point rounding.
+\item On the language-model cache, AERA saved nothing at any tolerance we tried (\cref{sec:llm}).
+\end{itemize}
+
+%=====================================================================
+\section{What v2 should do}
+%=====================================================================
+\begin{enumerate}[nosep]
+\item \textbf{Make language-model caches certifiable.} Keep outlier tokens (the attention sink, high-norm keys) as exact singletons, group the rest by key direction within the head's query subspace instead of by position, and try the certificate-aware loss as a short fine-tuning stage.
+\item \textbf{Two-level summaries.} Split a block into sub-blocks with their own summaries before reading any key, so a block with one spiky key costs a sub-block, not the whole block.
+\item \textbf{End-to-end decision proofs.} Propagate certificates through LayerNorm and the MLP with interval or Lipschitz bounds, so the decision certificate covers every layer.
+\item \textbf{A fused GPU kernel} (Triton) with measured bytes moved and time, which is also what a patent examiner will want to see as technical effect.
+\item \textbf{The DFUC segmentation task} that motivated the project, once the operator is fast on a GPU.
+\end{enumerate}
+
+%=====================================================================
+\section{Reproducing v1}
+%=====================================================================
+All code is in the private project repository.
+\begin{verbatim}
+python -m pytest -q tests                      # 26 tests
+python scripts/train.py --dataset mnist --lam 0   --out runs/mnist_T0
+python scripts/train.py --dataset mnist --lam 0.1 --out runs/mnist_T1
+...                                            # see README.md
+cd scripts && python bench_attention.py --model mnist_T0 --images 128
+python bench_decision.py --model mnist_T0 --images 1000 --variants
+python bench_decode.py && python bench_llm.py --m 64
+python make_numbers.py && cd .. && python notebooks/_build.py
+\end{verbatim}
 
 \bibliographystyle{plainnat}
 \bibliography{../research/refs}

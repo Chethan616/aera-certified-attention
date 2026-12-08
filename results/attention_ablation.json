@@ -1,0 +1,16 @@
+{
+ "mnist_T0":{
+  "acc_exact":0.9825,
+  "acc_uniform":0.5715,
+  "acc_zero":0.318,
+  "entropy_over_max_median":0.7411652803,
+  "coherence_final_layer":0.8481699824
+ },
+ "mnist_T1":{
+  "acc_exact":0.979,
+  "acc_uniform":0.979,
+  "acc_zero":0.1035,
+  "entropy_over_max_median":0.9999998808,
+  "coherence_final_layer":0.8803191781
+ }
+}
