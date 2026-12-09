@@ -52,6 +52,8 @@ train_df = pd.DataFrame(rows).set_index('model'); train_df
     md('''
 `final_psi_rel` is the typical summary-only certificate at the end of training, as a fraction of
 the mean value norm: the error AERA could *prove* without reading a single key individually.
+`final_coherence` is the within-block share $W/T$ on training batches; MNIST T0 and T1 were trained before
+it was logged, so they have no value and no curve in the right-hand panel.
 '''),
     code('''
 dsets = sorted(set(dataset_of(m) for m in MODELS))
@@ -66,7 +68,7 @@ for i, ds in enumerate(dsets):
             axes[i, 2].plot(x, [r['coh'] for r in st], color=col, label=LABEL[regime(m)])
     axes[i, 0].set(yscale='log', xlabel='step', ylabel='train cross-entropy', title=f'{ds}: task loss')
     axes[i, 1].set(yscale='log', xlabel='step', ylabel='Psi_rel (summary-only certificate)', title=f'{ds}: certificate of the coarse pass')
-    axes[i, 2].set(xlabel='step', ylabel='W/T (within-block share)', ylim=(0, 1), title=f'{ds}: block coherence (T2 runs)')
+    axes[i, 2].set(xlabel='step', ylabel='W/T (within-block share)', ylim=(0, 1), title=f'{ds}: block coherence W/T')
     axes[i, 1].legend()
 plt.tight_layout(); savefig(fig, 'nb02_training'); plt.show()
 '''),
