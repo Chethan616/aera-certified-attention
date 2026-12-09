@@ -1,5 +1,5 @@
 \documentclass[10pt,a4paper]{article}
-\usepackage[margin=1.4cm,top=1.2cm,bottom=1.1cm]{geometry}
+\usepackage[margin=1.3cm,top=1.0cm,bottom=0.9cm]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern,microtype,enumitem,multicol,xcolor}
 \usepackage{helvet}
@@ -15,7 +15,7 @@
 \begin{document}
 {\Large\bfseries\color{teal} AERA v1: review cheat sheet}\hfill{\small Capstone 27W18804UH02}\par\vspace{2pt}
 \textbf{In one sentence.} AERA is a faster way for a neural network to do attention, and with every answer it says the most that answer can be wrong by. In 314.6 million checks it never broke that limit.\\
-\textbf{AERA is attention, not training:} it replaces the attention step and needs no training. T2 is an optional training rule that makes the block summaries reliable, so AERA can skip more.
+\textbf{AERA is attention, not training.} It replaces the attention step and needs no training. T2 is optional training that makes summaries reliable.
 
 \begin{multicols}{2}
 \section{The problem}
@@ -47,7 +47,6 @@ That sum is the proven error bound for the answer. It is optimal because the bou
 \item Decision: certified if $\sum_h L_{ckh}\,\overline{\mathrm{cert}}_h < \hat y_{\mathrm{top}} - \hat y_k$ for all $k$.
 \item T2 loss: $\mathrm{CE} + \lambda\, W_q/T_q$, within-block share of score variance.
 \end{itemize}
-The slides' appendix gives each formula with why it is needed and where it is in the code.
 
 \section{Three training types}
 \begin{itemize}
