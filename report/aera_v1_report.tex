@@ -53,7 +53,7 @@ When every method reads the same number of blocks, AERA's estimate has about hal
 A new decision-level procedure proves, image by image, that the predicted class equals the class under exact attention, and it did so for all \DecImagesTotal{} test decisions we served.
 In single-query decoding over \DecNmax{} cached keys AERA was \DecSpeedClust{} times faster than exact attention on clustered keys; on unstructured keys it fell back to exact attention, slower but still within its bound.
 Two results went against us.
-Using the certificate as a training loss made the model switch its attention off; a scale-invariant block-coherence loss avoided this and cut the share of blocks read in the final layer at $\tau_{\mathrm{rel}}=0.03$ from \TzeroRefMid{} to \TtwoRefMid{} on MNIST with no loss of accuracy, and from \FTzeroRefMid{} to \FTtwoRefMid{} on Fashion-MNIST (accuracy \AccFashionTtwo{} against \AccFashionTzero).
+Using the certificate as a training loss made the model switch its attention off, on both datasets; a scale-invariant block-coherence loss avoided this and cut the share of blocks read in the final layer at $\tau_{\mathrm{rel}}=0.03$ from \TzeroRefMid{} to \TtwoRefMid{} on MNIST with no loss of accuracy, and from \FTzeroRefMid{} to \FTtwoRefMid{} on Fashion-MNIST (accuracy \AccFashionTtwo{} against \AccFashionTzero).
 On the cache of a pretrained language model, AERA saved nothing, because scores spread too much inside each block and the range bound is loose in 64-dimensional heads.
 \end{abstract}
 
@@ -194,7 +194,7 @@ Fashion & T2 (block coherence) & \TrainMinFashionTtwo & \AccFashionTtwo & \AblUn
 \caption{CertViT after two epochs. ``Uniform attn.'': test accuracy when the final attention is replaced by the mean of the values (first 2000 test images). Entropy of the final attention as a fraction of its maximum $\ln 1024$ (1 = uniform), median over the queries of 64 test images. $W/T$: share of the logit spread inside $8\times8$ windows, on the same images. $\Psi_{\mathrm{rel}}$: summary-only certificate relative to the mean value norm, last 250 training steps. Minutes are wall-clock on shared cores and only roughly comparable.}
 \label{tab:train}
 \end{table}
-All three regimes reach similar accuracy (\cref{tab:train}). We trained one seed per setting, so differences of a few tenths of a percent should not be read as real.
+On MNIST the three regimes reach the same accuracy within a few tenths of a percent; on Fashion-MNIST, T1 and T2 end one to two points below T0 (\cref{tab:train}). We trained one seed per setting and did not measure the variation between runs.
 They differ in how they use attention.
 
 T1 reached its goal in the least useful way.
@@ -436,7 +436,7 @@ Better range summaries (more principal directions, sub-block boxes) are the chea
 
 \paragraph{What the network is trained for decides the cost.}
 The certificate is a property of the trained keys and values, and training moved it further than any change to the algorithm. On MNIST, T2 reads about a sixth of the blocks T0 needs, at the same accuracy; on Fashion-MNIST it reads about two fifths, at \AccFashionTtwo{} accuracy against \AccFashionTzero.
-A loss that only rewards a small certificate is satisfied by switching attention off (T1), and we did not see that coming; the uniform-attention ablation caught it.
+A loss that only rewards a small certificate is satisfied by switching attention off (T1, on both datasets), and we did not see that coming; the uniform-attention ablation caught it.
 The target that works is scale-invariant: scores that differ between blocks and agree inside them.
 Any report of certificate-aware training should include that ablation.
 
@@ -465,7 +465,7 @@ Making AERA useful for language models will need finer, query-aware grouping and
 \section{Limitations of v1}
 %=====================================================================
 \begin{itemize}[nosep]
-\item The models are small, trained for two epochs with one seed, on two easy datasets. Differences of a few tenths of a percent in accuracy are within run-to-run noise, which we did not measure.
+\item The models are small, trained for two epochs with one seed, on two easy datasets. We did not measure the variation between runs, so the accuracy gaps in \cref{tab:train}, including the one to two points of T1 and T2 on Fashion-MNIST, may be partly noise.
 \item With $d_h=16$, a block summary is not much smaller than the block. The coarse pass alone costs 13 to 33\,\% of exact attention at $m=64$, so the multiply-add savings on CertViT are bounded well below what the share of blocks read would suggest. The summary/block ratio improves with larger heads ($d_h=64$ in the decoding benchmark) and longer blocks.
 \item Wall-clock time is measured only for single-query decoding, on one CPU thread, in PyTorch. Batched attention over 1024 tokens is not faster in wall-clock time in v1: the gather of selected blocks costs more than the multiply-adds it saves. A fused kernel is needed before speed claims on a GPU.
 \item Decision certificates cover the final attention layer only. Errors in the first layer pass through LayerNorm and an MLP, which v1 does not bound, so ``AERA in every layer'' is measured, not proved.

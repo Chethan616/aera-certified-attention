@@ -79,7 +79,7 @@ def main():
                 M['AblUniform' + tag] = pct(abl[run]['acc_uniform'], 1)
                 M['AblZero' + tag] = pct(abl[run]['acc_zero'], 1)
                 M['Ent' + tag] = num(abl[run]['entropy_over_max_median'], 3)
-                M['CohTest' + tag] = num(abl[run].get('coherence_final_layer'), 2)
+                M['CohTest' + tag] = num(abl[run].get('coherence_final_layer'), 3)
 
     # ---------------------------------------------------------------- synthetic (notebook 01)
     syn = jload('synthetic_tightness.json')
