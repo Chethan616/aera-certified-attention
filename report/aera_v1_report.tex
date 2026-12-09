@@ -236,7 +236,7 @@ T1 reads nothing at any tolerance, for the reason given in \cref{sec:res-train}:
 \begin{figure}[t]
 \centering
 \includegraphics[width=0.8\linewidth]{figures/nb03_maps.pdf}
-\caption{Blocks each query must read exactly in the final attention layer of the MNIST models (AERA-M, $m=16$, so 64 blocks of $4\times4$ pixels, $\tau_{\mathrm{rel}}=0.03$), for four test digits. Darker means more blocks read. T1 reads none because its attention is uniform.}
+\caption{Blocks each query must read exactly in the final attention layer of the MNIST models (AERA-M, $m=16$, so 64 blocks of $4\times4$ pixels, $\tau_{\mathrm{rel}}=0.03$), for four test digits. Darker means more blocks read. T1 reads none because its attention is uniform; T2 reads a few blocks per query.}
 \label{fig:maps}
 \end{figure}
 
@@ -301,8 +301,8 @@ AERA-M & \EBerrAeraMOne & \EBerrAeraM & \EBerrAeraMFour & \EBflipAeraMOne & \EBf
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=0.55\linewidth]{figures/nb04_equal_budget.pdf}
-\caption{Median error at an equal budget of exactly read blocks, MNIST T0, final layer, $m=64$ (the data of \cref{tab:e2}, plus $R=0$ and $R=8$).}
+\includegraphics[width=\linewidth]{figures/nb04_equal_budget.pdf}
+\caption{Median error at an equal budget of exactly read blocks, final layer, $m=64$. Left: MNIST T0 (the data of \cref{tab:e2}, plus $R=0$ and $R=8$). Right: Fashion-MNIST T0.}
 \label{fig:eb}
 \end{figure}
 
