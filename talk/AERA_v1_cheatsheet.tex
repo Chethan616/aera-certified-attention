@@ -32,6 +32,22 @@ Every patch (or word) compares itself with every other one: 1,024 patches means 
 \end{enumerate}
 \textbf{Decisions.} We also prove the predicted class equals the exact model's class: if the error limit is smaller than the gap between the best and second-best class, the class cannot have changed.
 
+\section{Which blocks do we read?}
+Each block gets a risk score: the attention it gets times how uncertain its summary is,
+\[ g_b = e^{a_b}\,(\varepsilon^N_b + U_\infty\varepsilon^Z_b). \]
+Sort by $g_b$, read the riskiest first, and stop at the first point where
+\[ \textstyle\sum_{b\ \mathrm{unread}} g_b / D_0 \le \tau . \]
+That sum is the proven error bound for the answer. It is optimal because the bound is a sum over unread blocks, so the largest terms must be read first. Too many blocks needed: compute exactly.
+
+\section{Core formulas}
+\begin{itemize}
+\item Sandwich: $m + \varphi(-\eta_b)Q_b \le \sum_{j\in b} e^{x_j} \le m + \varphi(\eta_b)Q_b$, with $\varphi(t)=(e^t-1-t)/t^2$. It pins each block's total using only its summary.
+\item $Q_b = s^2 q^\top S_b q$ (score spread), $\eta_b \ge \max_j |x_j|$ (range bound).
+\item Decision: certified if $\sum_h L_{ckh}\,\overline{\mathrm{cert}}_h < \hat y_{\mathrm{top}} - \hat y_k$ for all $k$.
+\item T2 loss: $\mathrm{CE} + \lambda\, W_q/T_q$, within-block share of score variance.
+\end{itemize}
+The slides' appendix gives each formula with why it is needed and where it is in the code.
+
 \section{Three training types}
 \begin{itemize}
 \item T0: normal training. AERA reads 91.5\% of blocks (MNIST).
