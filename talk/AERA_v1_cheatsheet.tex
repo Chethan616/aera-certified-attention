@@ -1,0 +1,74 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.4cm,top=1.2cm,bottom=1.1cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,enumitem,multicol,xcolor}
+\usepackage{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\definecolor{teal}{HTML}{0F766E}
+\usepackage{titlesec}
+\titleformat{\section}{\bfseries\color{teal}\normalsize}{}{0pt}{}
+\titlespacing*{\section}{0pt}{5pt}{2pt}
+\setlist{nosep,leftmargin=1.1em}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}\setlength{\parskip}{2pt}
+\setlength{\columnsep}{0.9cm}
+\begin{document}
+{\Large\bfseries\color{teal} AERA v1: review cheat sheet}\hfill{\small Capstone 27W18804UH02}\par\vspace{2pt}
+\textbf{In one sentence.} AERA is a faster way for a neural network to do attention, and with every answer it says the most that answer can be wrong by. In 314.6 million checks it never broke that limit.
+
+\begin{multicols}{2}
+\section{The problem}
+Every patch (or word) compares itself with every other one: 1,024 patches means about 1 million comparisons, 100,000 words about 10 billion. Existing speed-ups skip most comparisons and guess, with no idea how wrong the guess is.
+
+\section{The idea (library picture)}
+16 shelves of 64 books. Exact attention reads all 1,024 books. Skipping methods read a few shelves and ignore the rest. AERA keeps a summary card per shelf, reads the shelves that matter, estimates the others from their cards, and gets a proven error limit for the whole answer.
+
+\section{How it works}
+\begin{enumerate}
+\item Summarise each block of keys once.
+\item For a query, estimate each block and bound its error from the card alone.
+\item Open the riskiest blocks first until the total limit is under the tolerance (this order is provably the best).
+\item If the limit cannot be met cheaply, compute exact attention. Never wrong, only sometimes not faster.
+\end{enumerate}
+\textbf{Decisions.} We also prove the predicted class equals the exact model's class: if the error limit is smaller than the gap between the best and second-best class, the class cannot have changed.
+
+\section{Three training types}
+\begin{itemize}
+\item T0: normal training. AERA reads 91.5\% of blocks (MNIST).
+\item T1: reward a small error limit. It cheated: the model switched attention off.
+\item T2: reward similar scores inside a block. AERA reads 15.6\% (MNIST) and 32.8\% (Fashion), same accuracy.
+\end{itemize}
+
+\columnbreak
+\section{What we built}
+PyTorch library with 26 tests, six small vision transformers (3 training types on MNIST and Fashion-MNIST), five executed notebooks, a short report. MNIST because we were told not to use DFUC yet.
+
+\section{Numbers to remember}
+\begin{itemize}
+\item 0 violations in 314.6 million checked outputs.
+\item 15,000 of 15,000 decisions proved identical to exact attention.
+\item 6.4$\times$ faster at 262,144 keys (clustered data, one CPU core); 0.86$\times$ on random keys.
+\item Reading 1 block in 16, AERA changes 4.6\% of predictions against 12.0\% for skipping (MNIST); 4.4\% against 19.7\% (Fashion T2).
+\item Accuracy: MNIST 98.65 / 98.14 / 98.78\%, Fashion 89.90 / 88.18 / 88.71\% (T0 / T1 / T2).
+\end{itemize}
+
+\section{What did not work (say it first)}
+\begin{itemize}
+\item T1 switched attention off; a control test caught it.
+\item Qwen2.5-0.5B: AERA read 99.9\% of blocks. A perfect range bound would still read 80.8\%.
+\item Below about 16,000 keys, or on random data, exact attention is faster in PyTorch.
+\item One seed per model, so small accuracy gaps may be noise.
+\end{itemize}
+
+\section{Likely questions}
+\textbf{Is it just approximation?} It comes with a proof of its maximum error, and falls back to exact attention when it cannot prove one.
+
+\textbf{What is new?} Quest and other block methods drop blocks with no error limit. We add a guaranteed bound per output and a proof that the decision is unchanged.
+
+\textbf{How do you know the limit is true?} A mathematical proof, plus 314.6 million outputs checked against exact attention.
+
+\textbf{Why not language models?} Scores vary too much inside a block. This is the main v2 problem.
+
+\textbf{Next?} Tighter summaries, a GPU kernel, proof through every layer, then the DFUC images.
+\end{multicols}
+\end{document}
