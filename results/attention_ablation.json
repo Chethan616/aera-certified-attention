@@ -4,13 +4,41 @@
   "acc_uniform":0.5715,
   "acc_zero":0.318,
   "entropy_over_max_median":0.7411652803,
-  "coherence_final_layer":0.8481699824
+  "coherence_final_layer":0.8480967879
  },
  "mnist_T1":{
   "acc_exact":0.979,
   "acc_uniform":0.979,
   "acc_zero":0.1035,
   "entropy_over_max_median":0.9999998808,
-  "coherence_final_layer":0.8803191781
+  "coherence_final_layer":0.8795747757
+ },
+ "mnist_T2":{
+  "acc_exact":0.9855,
+  "acc_uniform":0.143,
+  "acc_zero":0.145,
+  "entropy_over_max_median":0.4979932308,
+  "coherence_final_layer":0.0017663918
+ },
+ "fashion_T0":{
+  "acc_exact":0.899,
+  "acc_uniform":0.7225,
+  "acc_zero":0.541,
+  "entropy_over_max_median":0.7746470571,
+  "coherence_final_layer":0.6156945229
+ },
+ "fashion_T1":{
+  "acc_exact":0.8905,
+  "acc_uniform":0.8905,
+  "acc_zero":0.216,
+  "entropy_over_max_median":0.9999992847,
+  "coherence_final_layer":0.8344242573
+ },
+ "fashion_T2":{
+  "acc_exact":0.8965,
+  "acc_uniform":0.7405,
+  "acc_zero":0.272,
+  "entropy_over_max_median":0.8410947323,
+  "coherence_final_layer":0.0070263641
  }
 }

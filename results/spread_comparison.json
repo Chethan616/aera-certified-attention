@@ -35,6 +35,30 @@
   "bound_over_true_median":2.8938536712,
   "top_block_mass_median":0.0625550012
  },
+ "CertViT mnist_T2, final layer, m=64":{
+  "true_range_mass_weighted_median":3.1916616131,
+  "true_range_median":1.001161047,
+  "bound_over_true_median":1.3529120999,
+  "top_block_mass_median":1.0
+ },
+ "CertViT fashion_T0, final layer, m=64":{
+  "true_range_mass_weighted_median":4.5657249188,
+  "true_range_median":3.2341666141,
+  "bound_over_true_median":1.3576164723,
+  "top_block_mass_median":0.2587779739
+ },
+ "CertViT fashion_T1, final layer, m=64":{
+  "true_range_mass_weighted_median":0.0067713475,
+  "true_range_median":0.0067713662,
+  "bound_over_true_median":3.2222112285,
+  "top_block_mass_median":0.0626237553
+ },
+ "CertViT fashion_T2, final layer, m=64":{
+  "true_range_mass_weighted_median":1.5696203396,
+  "true_range_median":1.2919490301,
+  "bound_over_true_median":1.1451082493,
+  "top_block_mass_median":0.2243043621
+ },
  "synthetic clustered keys, m=64":{
   "true_range_mass_weighted_median":1.49948129,
   "true_range_median":1.5666104378,

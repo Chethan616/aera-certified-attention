@@ -191,7 +191,7 @@ Fashion & T1 (certificate loss) & \TrainMinFashionTone & \AccFashionTone & \AblU
 Fashion & T2 (block coherence) & \TrainMinFashionTtwo & \AccFashionTtwo & \AblUniformFashionTtwo & \EntFashionTtwo & \CohTestFashionTtwo & \CoarseCertFashionTtwo\\
 \bottomrule
 \end{tabular}
-\caption{CertViT after two epochs. ``Uniform attn.'': test accuracy when the final attention is replaced by the mean of the values (first 2000 test images). Entropy of the final attention as a fraction of its maximum $\ln 1024$ (1 = uniform), median over queries. $W/T$: share of the logit spread inside $8\times8$ windows, on test images. $\Psi_{\mathrm{rel}}$: summary-only certificate relative to the mean value norm, last 250 training steps. Minutes are wall-clock on shared cores and only roughly comparable.}
+\caption{CertViT after two epochs. ``Uniform attn.'': test accuracy when the final attention is replaced by the mean of the values (first 2000 test images). Entropy of the final attention as a fraction of its maximum $\ln 1024$ (1 = uniform), median over the queries of 64 test images. $W/T$: share of the logit spread inside $8\times8$ windows, on the same images. $\Psi_{\mathrm{rel}}$: summary-only certificate relative to the mean value norm, last 250 training steps. Minutes are wall-clock on shared cores and only roughly comparable.}
 \label{tab:train}
 \end{table}
 All three regimes reach similar accuracy (\cref{tab:train}). We trained one seed per setting, so differences of a few tenths of a percent should not be read as real.
@@ -205,7 +205,13 @@ The within-block share of the score spread did not fall (\CohTestMnistTone{} aga
 T2 kept its attention and changed its shape.
 Without its final attention it drops to \AblUniformMnistTtwo{} (T0: \AblUniformMnistTzero), so it relies on attention more than T0 does, yet only \CohTestMnistTtwo{} of the score spread lies inside the $8\times8$ windows (T0: \CohTestMnistTzero).
 In practice each query puts nearly all of its weight on one window (median share of the top window \TopMassMnistTtwo, against \TopMassMnistTzero{} for T0), and the scores inside a window vary little, a pattern a block summary describes well.
-%%TRAIN-FASHION%%
+
+Fashion-MNIST repeats the T1 result: the final attention is uniform again (entropy \EntFashionTone{} of the maximum), and the plain mean of the values gives the same accuracy as attention (\AblUniformFashionTone{} against \AblExactFashionTone{} on the same images).
+T2 found a different shape on Fashion-MNIST than on MNIST.
+Its scores are as coherent inside windows (\CohTestFashionTtwo{} of the spread), but the attention is not held in one window: the top window carries a median \TopMassFashionTtwo{} of a query's weight (MNIST T2: \TopMassMnistTtwo), and the entropy is \EntFashionTtwo{} of the maximum, above T0's \EntFashionTzero.
+The model reads from several windows, each of them nearly constant along the query, so a summary can estimate a window it does not read, but reading a few windows is not enough.
+It still depends on its attention (\AblUniformFashionTtwo{} without it).
+Its accuracy is \AccFashionTtwo{} against \AccFashionTzero{} for T0; with one seed we cannot tell how much of that gap comes from the loss.
 
 \subsection{Soundness}
 Across all trained models, layers, block sizes, ranks, modes and tolerances, we checked \TotalQueries{} certified attention outputs against exact float64 attention.
@@ -273,6 +279,7 @@ Second, at small budgets AERA-M is the worst method of all, worse even than drop
 The midpoint of the sandwich is the best centre for a certificate, but when the spread is large it sits far from the true value, while $m+Q_b/2$ is a much better point estimate.
 AERA-T is the estimate to serve; AERA-M is the one whose certificate is tightest (\cref{sec:noticed}).
 On T2 the comparison almost disappears: most queries keep their attention inside one window, so reading a single block is nearly exact for every method, and at $R=1$ AERA-T changes \TtwoEBflipAeraTOne{} of the predictions against \TtwoEBflipTopkOne{} for dropping.
+On Fashion T2 it is the other way round. Attention there is spread over several coherent windows, so dropping the unread ones changes \FTtwoEBflipTopkOne{} of the predictions at $R=1$, while AERA-T, which estimates them from their summaries, changes \FTtwoEBflipAeraTOne{} (zero-order compensation: \FTtwoEBflipZeroOne) and its median error is \FTtwoEBerrAeraTOne{} against \FTtwoEBerrTopkOne{} for dropping.
 \begin{table}[h]
 \centering\small
 \begin{tabular}{@{}lcccccc@{}}
@@ -432,6 +439,13 @@ The certificate is a property of the trained keys and values, and training moved
 A loss that only rewards a small certificate is satisfied by switching attention off (T1), and we did not see that coming; the uniform-attention ablation caught it.
 The target that works is scale-invariant: scores that differ between blocks and agree inside them.
 Any report of certificate-aware training should include that ablation.
+
+\paragraph{Coherent attention need not be concentrated.}
+The coherence loss can be met in two ways, and the two datasets took different ones.
+On MNIST, T2 put each query's attention in one window, so any method that reads the right window is nearly exact.
+On Fashion-MNIST, T2 kept attention spread over several windows and made each of them nearly constant along the query.
+There, dropping the unread windows changed \FTtwoEBflipTopkOne{} of the predictions at one block read, and AERA-T's estimate changed \FTtwoEBflipAeraTOne.
+The second case is where estimating unread blocks, rather than skipping them, pays.
 
 \paragraph{Global allocation helps, but less than training.}
 Allocating refinement over all (query, head, block) items at once read \DecRefGlobal{} of the items against \DecRefUniform{} for a per-query tolerance on MNIST T0, and \TtwoDecRefGlobal{} against \TtwoDecRefUniform{} on T2 (Fashion-MNIST: \FDecRefGlobal{} against \FDecRefUniform, and \FTtwoDecRefGlobal{} against \FTtwoDecRefUniform).
