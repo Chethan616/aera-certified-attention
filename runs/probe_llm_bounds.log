@@ -1,0 +1,42 @@
+`torch_dtype` is deprecated! Use `dtype` instead!
+captured in 62s
+layer 0 69s
+layer 1 75s
+layer 2 81s
+layer 3 87s
+layer 4 93s
+layer 5 99s
+layer 6 105s
+layer 7 110s
+layer 8 116s
+layer 9 122s
+layer 10 128s
+layer 11 134s
+layer 12 140s
+layer 13 147s
+layer 14 153s
+layer 15 159s
+layer 16 164s
+layer 17 170s
+layer 18 177s
+layer 19 183s
+layer 20 189s
+layer 21 195s
+layer 22 201s
+layer 23 207s
+{'variant': 'summary', 'm': 64, 'tau_rel': 0.1, 'refined_frac': 0.9987436930338541, 'violations': 0, 'queries': 21504}
+{'variant': 'summary', 'm': 64, 'tau_rel': 0.03, 'refined_frac': 0.9989885602678571, 'violations': 0, 'queries': 21504}
+{'variant': 'oracle_eta', 'm': 64, 'tau_rel': 0.1, 'refined_frac': 0.8080001104445684, 'violations': 0, 'queries': 21504}
+{'variant': 'oracle_eta', 'm': 64, 'tau_rel': 0.03, 'refined_frac': 0.8760296049572173, 'violations': 0, 'queries': 21504}
+{'variant': 'summary', 'm': 16, 'tau_rel': 0.1, 'refined_frac': 0.984649658203125, 'violations': 0, 'queries': 21504}
+{'variant': 'summary', 'm': 16, 'tau_rel': 0.03, 'refined_frac': 0.9900765191941034, 'violations': 0, 'queries': 21504}
+{'variant': 'oracle_eta', 'm': 16, 'tau_rel': 0.1, 'refined_frac': 0.602941422235398, 'violations': 0, 'queries': 21504}
+{'variant': 'oracle_eta', 'm': 16, 'tau_rel': 0.03, 'refined_frac': 0.7138223193940663, 'violations': 0, 'queries': 21504}
+{'variant': 'summary+outliers', 'm': 64, 'tau_rel': 0.1, 'refined_frac': 0.9987327938988095, 'violations': 0, 'queries': 21504}
+{'variant': 'summary+outliers', 'm': 64, 'tau_rel': 0.03, 'refined_frac': 0.9989820207868304, 'violations': 0, 'queries': 21504}
+{'variant': 'oracle_eta+outliers', 'm': 64, 'tau_rel': 0.1, 'refined_frac': 0.8081381661551339, 'violations': 0, 'queries': 21504}
+{'variant': 'oracle_eta+outliers', 'm': 64, 'tau_rel': 0.03, 'refined_frac': 0.8762454078311012, 'violations': 0, 'queries': 21504}
+{'variant': 'summary+outliers', 'm': 16, 'tau_rel': 0.1, 'refined_frac': 0.9853308541434151, 'violations': 0, 'queries': 21504}
+{'variant': 'summary+outliers', 'm': 16, 'tau_rel': 0.03, 'refined_frac': 0.9905742463611421, 'violations': 0, 'queries': 21504}
+{'variant': 'oracle_eta+outliers', 'm': 16, 'tau_rel': 0.1, 'refined_frac': 0.6068812779017857, 'violations': 0, 'queries': 21504}
+{'variant': 'oracle_eta+outliers', 'm': 16, 'tau_rel': 0.03, 'refined_frac': 0.717275891985212, 'violations': 0, 'queries': 21504}

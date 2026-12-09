@@ -28,3 +28,6 @@ __pycache__/
 runs/_smoke/
 runs/*_pid
 .pytest_cache/
+
+# keep the training / benchmark logs of the runs
+!runs/*.log
